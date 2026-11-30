@@ -7,18 +7,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 // ==============================================
 // LASTSEEN - SETTINGS STORE
 //
-// Menyimpan preferensi pengguna secara lokal:
-// - Tema (Terang / Gelap / Sistem)
+// Menyimpan profil pengguna dan preferensi lokal:
+// - Profil Pengguna (Nama, Username, Avatar)
+// - Paket Bahasa Offline (Indonesia & Inggris)
+// - Tema (Terang / Gelap)
 // - Bahasa Aplikasi (Indonesia / English)
 // - Pengingat Belajar (Aktif, Jam, Hari)
-// - Paket Bahasa Offline untuk Terjemahan
-// - Preferensi Belajar, TTS, dan Pemindaian
+// - Preferensi TTS & Pemindaian
 // ==============================================
 
 enum AppThemePreference {
   light,
   dark,
-  system,
 }
 
 class OfflineLanguagePack {
@@ -54,13 +54,19 @@ class OfflineLanguagePack {
 }
 
 class AppSettings {
+  // Profil pengguna
+  final String userName;
+  final String userHandle;
+  final int avatarIndex;
+
+  // Tampilan & bahasa
   final AppThemePreference themePreference;
   final String appLanguage; // 'id' atau 'en'
   final bool defaultEnglishToIndonesian;
+
+  // Suara & scan
   final double ttsSpeechRate;
   final bool autoPlayAudio;
-  final bool showFlashcardExamples;
-  final bool adaptiveReviewReminder;
   final bool autoSaveScanHistory;
   final bool hapticFeedback;
 
@@ -70,18 +76,19 @@ class AppSettings {
   final int reminderMinute;
   final List<int> reminderDays; // 1 = Senin .. 7 = Minggu
 
-  // Paket bahasa offline
+  // Paket bahasa offline (hanya Indonesia & Inggris)
   final List<String> downloadedLanguageCodes;
   final bool downloadOverWifiOnly;
 
   const AppSettings({
+    this.userName = 'Pelajar LastSeen',
+    this.userHandle = '@pelajar',
+    this.avatarIndex = 0,
     this.themePreference = AppThemePreference.light,
     this.appLanguage = 'id',
     this.defaultEnglishToIndonesian = true,
     this.ttsSpeechRate = 0.45,
     this.autoPlayAudio = false,
-    this.showFlashcardExamples = true,
-    this.adaptiveReviewReminder = true,
     this.autoSaveScanHistory = true,
     this.hapticFeedback = true,
     this.studyReminderEnabled = false,
@@ -107,34 +114,6 @@ class AppSettings {
       nativeName: 'English',
       sizeMb: 30,
     ),
-    OfflineLanguagePack(
-      code: 'ja',
-      nameId: 'Bahasa Jepang',
-      nameEn: 'Japanese',
-      nativeName: '日本語',
-      sizeMb: 36,
-    ),
-    OfflineLanguagePack(
-      code: 'ko',
-      nameId: 'Bahasa Korea',
-      nameEn: 'Korean',
-      nativeName: '한국어',
-      sizeMb: 34,
-    ),
-    OfflineLanguagePack(
-      code: 'ar',
-      nameId: 'Bahasa Arab',
-      nameEn: 'Arabic',
-      nativeName: 'العربية',
-      sizeMb: 32,
-    ),
-    OfflineLanguagePack(
-      code: 'zh',
-      nameId: 'Bahasa Mandarin',
-      nameEn: 'Chinese (Simplified)',
-      nativeName: '中文',
-      sizeMb: 38,
-    ),
   ];
 
   ThemeMode get materialThemeMode {
@@ -143,8 +122,6 @@ class AppSettings {
         return ThemeMode.light;
       case AppThemePreference.dark:
         return ThemeMode.dark;
-      case AppThemePreference.system:
-        return ThemeMode.system;
     }
   }
 
@@ -183,13 +160,14 @@ class AppSettings {
       .fold<int>(0, (sum, p) => sum + p.sizeMb);
 
   AppSettings copyWith({
+    String? userName,
+    String? userHandle,
+    int? avatarIndex,
     AppThemePreference? themePreference,
     String? appLanguage,
     bool? defaultEnglishToIndonesian,
     double? ttsSpeechRate,
     bool? autoPlayAudio,
-    bool? showFlashcardExamples,
-    bool? adaptiveReviewReminder,
     bool? autoSaveScanHistory,
     bool? hapticFeedback,
     bool? studyReminderEnabled,
@@ -200,16 +178,15 @@ class AppSettings {
     bool? downloadOverWifiOnly,
   }) {
     return AppSettings(
+      userName: userName ?? this.userName,
+      userHandle: userHandle ?? this.userHandle,
+      avatarIndex: avatarIndex ?? this.avatarIndex,
       themePreference: themePreference ?? this.themePreference,
       appLanguage: appLanguage ?? this.appLanguage,
       defaultEnglishToIndonesian:
           defaultEnglishToIndonesian ?? this.defaultEnglishToIndonesian,
       ttsSpeechRate: ttsSpeechRate ?? this.ttsSpeechRate,
       autoPlayAudio: autoPlayAudio ?? this.autoPlayAudio,
-      showFlashcardExamples:
-          showFlashcardExamples ?? this.showFlashcardExamples,
-      adaptiveReviewReminder:
-          adaptiveReviewReminder ?? this.adaptiveReviewReminder,
       autoSaveScanHistory: autoSaveScanHistory ?? this.autoSaveScanHistory,
       hapticFeedback: hapticFeedback ?? this.hapticFeedback,
       studyReminderEnabled: studyReminderEnabled ?? this.studyReminderEnabled,
@@ -224,13 +201,14 @@ class AppSettings {
 
   Map<String, dynamic> toJson() {
     return {
+      'userName': userName,
+      'userHandle': userHandle,
+      'avatarIndex': avatarIndex,
       'themePreference': themePreference.name,
       'appLanguage': appLanguage,
       'defaultEnglishToIndonesian': defaultEnglishToIndonesian,
       'ttsSpeechRate': ttsSpeechRate,
       'autoPlayAudio': autoPlayAudio,
-      'showFlashcardExamples': showFlashcardExamples,
-      'adaptiveReviewReminder': adaptiveReviewReminder,
       'autoSaveScanHistory': autoSaveScanHistory,
       'hapticFeedback': hapticFeedback,
       'studyReminderEnabled': studyReminderEnabled,
@@ -279,15 +257,20 @@ class AppSettings {
     final hour = (json['reminderHour'] as num?)?.toInt() ?? 20;
     final minute = (json['reminderMinute'] as num?)?.toInt() ?? 0;
 
+    final rawName = json['userName']?.toString().trim() ?? '';
+    final rawHandle = json['userHandle']?.toString().trim() ?? '';
+    final rawAvatar = (json['avatarIndex'] as num?)?.toInt() ?? 0;
+
     return AppSettings(
+      userName: rawName.isEmpty ? 'Pelajar LastSeen' : rawName,
+      userHandle: rawHandle.isEmpty ? '@pelajar' : rawHandle,
+      avatarIndex: rawAvatar.clamp(0, 5).toInt(),
       themePreference: theme,
       appLanguage: appLang,
       defaultEnglishToIndonesian:
           json['defaultEnglishToIndonesian'] as bool? ?? true,
       ttsSpeechRate: parsedRate.clamp(0.30, 0.70).toDouble(),
       autoPlayAudio: json['autoPlayAudio'] as bool? ?? false,
-      showFlashcardExamples: json['showFlashcardExamples'] as bool? ?? true,
-      adaptiveReviewReminder: json['adaptiveReviewReminder'] as bool? ?? true,
       autoSaveScanHistory: json['autoSaveScanHistory'] as bool? ?? true,
       hapticFeedback: json['hapticFeedback'] as bool? ?? true,
       studyReminderEnabled: json['studyReminderEnabled'] as bool? ?? false,

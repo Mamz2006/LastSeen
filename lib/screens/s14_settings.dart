@@ -698,7 +698,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   }
 
   // ==========================================
-  // MODAL: TEMA (TERANG / GELAP / SISTEM)
+  // MODAL: TEMA (TERANG / GELAP)
   // ==========================================
 
   String _themeLabel(AppThemePreference pref) {
@@ -707,8 +707,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         return _tr('Mode Terang', 'Light Mode');
       case AppThemePreference.dark:
         return _tr('Mode Gelap', 'Dark Mode');
-      case AppThemePreference.system:
-        return _tr('Ikuti Sistem', 'System Default');
     }
   }
 
@@ -728,8 +726,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           border: _border,
           title: _tr('Tema tampilan', 'Appearance theme'),
           subtitle: _tr(
-            'Pilih tampilan terang, gelap, atau ikuti pengaturan perangkatmu.',
-            'Choose light, dark, or match your device appearance.',
+            'Pilih tampilan mode terang atau mode gelap.',
+            'Choose light mode or dark mode.',
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -768,24 +766,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                 isDark: _isDark,
                 onTap: () =>
                     Navigator.of(sheetContext).pop(AppThemePreference.dark),
-              ),
-              const SizedBox(height: 10),
-              _SheetOptionTile(
-                icon: Icons.brightness_auto_rounded,
-                title: _tr('Ikuti Sistem', 'System Default'),
-                subtitle: _tr(
-                  'Menyesuaikan tema gelap/terang perangkat secara otomatis',
-                  'Automatically follows your device system theme',
-                ),
-                selected:
-                    _settings.themePreference == AppThemePreference.system,
-                surfaceSoft: _surfaceSoft,
-                ink: _ink,
-                muted: _muted,
-                border: _border,
-                isDark: _isDark,
-                onTap: () =>
-                    Navigator.of(sheetContext).pop(AppThemePreference.system),
               ),
             ],
           ),
@@ -2129,61 +2109,29 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // ==========================================
 
   Widget _buildHeader() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _tr('Pengaturan', 'Settings'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: _ink,
-                  fontSize: 27,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.9,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                _tr(
-                  'Atur paket offline, tema, bahasa, dan pengingat belajarmu.',
-                  'Manage offline packs, theme, language, and study reminders.',
-                ),
-                style: TextStyle(
-                  color: _muted,
-                  fontSize: 13,
-                ),
-              ),
-            ],
+        Text(
+          _tr('Pengaturan', 'Settings'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: _ink,
+            fontSize: 27,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.9,
           ),
         ),
-        const SizedBox(width: 12),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: _surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _border, width: 1.2),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: _isDark ? 0.25 : 0.04),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
+        const SizedBox(height: 4),
+        Text(
+          _tr(
+            'Atur paket offline, tema, bahasa, dan pengingat belajarmu.',
+            'Manage offline packs, theme, language, and study reminders.',
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.asset(
-              'assets/Logo/logo.png',
-              width: 38,
-              height: 38,
-              fit: BoxFit.cover,
-            ),
+          style: TextStyle(
+            color: _muted,
+            fontSize: 13,
           ),
         ),
       ],
@@ -2777,8 +2725,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                             ),
                             title: _tr('Tema aplikasi', 'App theme'),
                             subtitle: _tr(
-                              'Mode terang, mode gelap, atau ikuti sistem',
-                              'Light mode, dark mode, or follow system',
+                              'Pilih mode terang atau mode gelap',
+                              'Choose light mode or dark mode',
                             ),
                             trailingBadge: _themeLabel(_settings.themePreference),
                             onTap: _openThemeSheet,
@@ -2910,46 +2858,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                             value: _settings.autoPlayAudio,
                             onChanged: (val) => _updateSetting(
                               (s) => s.copyWith(autoPlayAudio: val),
-                            ),
-                          ),
-                          _switchTile(
-                            icon: Icons.auto_awesome_rounded,
-                            iconColor: orange,
-                            iconBg: _badgeBg(
-                              const Color(0xFFFFEFD6),
-                              const Color(0xFF3A2B15),
-                            ),
-                            title: _tr(
-                              'Prioritas review adaptif',
-                              'Adaptive review priority',
-                            ),
-                            subtitle: _tr(
-                              'Dahulukan kata yang perlu diulang saat latihan',
-                              'Prioritize words marked for review during study',
-                            ),
-                            value: _settings.adaptiveReviewReminder,
-                            onChanged: (val) => _updateSetting(
-                              (s) => s.copyWith(adaptiveReviewReminder: val),
-                            ),
-                          ),
-                          _switchTile(
-                            icon: Icons.notes_rounded,
-                            iconColor: green,
-                            iconBg: _badgeBg(
-                              const Color(0xFFDDF7EB),
-                              const Color(0xFF15382C),
-                            ),
-                            title: _tr(
-                              'Contoh kalimat di flashcard',
-                              'Show examples on flashcards',
-                            ),
-                            subtitle: _tr(
-                              'Tampilkan konteks kalimat saat membalik kartu',
-                              'Show sentence context when flipping flashcards',
-                            ),
-                            value: _settings.showFlashcardExamples,
-                            onChanged: (val) => _updateSetting(
-                              (s) => s.copyWith(showFlashcardExamples: val),
                             ),
                           ),
                         ]),
