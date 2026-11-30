@@ -52,6 +52,13 @@ class BottomNav extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final barBg = isDark ? const Color(0xFF161B2E) : Colors.white;
+    final barBorder = isDark ? const Color(0xFF28304A) : const Color(0xFFE7EAF2);
+    final activeBg = isDark ? const Color(0xFF242D52) : activeBackground;
+    final activeFg = isDark ? const Color(0xFF7B93FF) : primary;
+    final inactiveFg = isDark ? const Color(0xFF7D87A6) : inactive;
+
     // ======================================
     // BOTTOM NAVIGATION UTAMA
     // ======================================
@@ -63,11 +70,11 @@ class BottomNav extends StatelessWidget {
         8,
         8,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: barBg,
         border: Border(
           top: BorderSide(
-            color: Color(0xFFE7EAF2),
+            color: barBorder,
             width: 1,
           ),
         ),
@@ -108,8 +115,7 @@ class BottomNav extends StatelessWidget {
                         height: 35,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color:
-                              isActive ? activeBackground : Colors.transparent,
+                          color: isActive ? activeBg : Colors.transparent,
                           borderRadius: BorderRadius.circular(
                             22,
                           ),
@@ -123,7 +129,7 @@ class BottomNav extends StatelessWidget {
                           child: Icon(
                             icons[index],
                             size: 23,
-                            color: isActive ? primary : inactive,
+                            color: isActive ? activeFg : inactiveFg,
                           ),
                         ),
                       ),
@@ -139,7 +145,7 @@ class BottomNav extends StatelessWidget {
                         ),
                         curve: Curves.easeInOutCubic,
                         style: TextStyle(
-                          color: isActive ? primary : inactive,
+                          color: isActive ? activeFg : inactiveFg,
                           fontSize: 11,
                           fontWeight:
                               isActive ? FontWeight.w700 : FontWeight.w500,

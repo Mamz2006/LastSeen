@@ -275,8 +275,11 @@ class MainTabShellState extends State<MainTabShell>
   // ======================================
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FD),
+      backgroundColor:
+          isDark ? const Color(0xFF0F1322) : const Color(0xFFF8F9FD),
 
       // HANYA KONTEN YANG BERGERAK
       body: _TabShellScope(
