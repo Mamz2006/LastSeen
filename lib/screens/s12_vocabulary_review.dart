@@ -5,6 +5,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 
 import '../nav.dart';
 import '../services/learning_store.dart';
+import '../services/settings_store.dart';
 import 's13_vocabulary.dart';
 
 // ==============================================
@@ -73,6 +74,31 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   int _speechGeneration = 0;
 
   Timer? _reloadTimer;
+  bool _appActive = true;
+  bool _openingLibrary = false;
+  int _autoSpeechGeneration = 0;
+
+  void _scheduleAutoSpeech() {
+    final generation = ++_autoSpeechGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted ||
+          generation != _autoSpeechGeneration ||
+          !_visible ||
+          !_appActive ||
+          _openingLibrary ||
+          _pickerOpen ||
+          _loading ||
+          _saving ||
+          _loadFailed ||
+          _data?.dailyGoal == null ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          !SettingsStore.notifier.value.autoPlayAudio) return;
+      final word = _currentWord;
+      if (word != null && !_speaking) {
+        await _speakWord(word);
+      }
+    });
+  }
 
   // ==========================================
   // LIFECYCLE
@@ -97,7 +123,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    final visible = TickerMode.of(context);
+    final visible = TickerMode.valuesOf(context).enabled;
 
     if (_visible != visible) {
       _visible = visible;
@@ -120,7 +146,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   void didChangeAppLifecycleState(
     AppLifecycleState state,
   ) {
-    if (state == AppLifecycleState.resumed) {
+    _appActive = state == AppLifecycleState.resumed;
+    if (_appActive) {
       if (!_saving) {
         _reload();
       }
@@ -223,7 +250,14 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         }
       });
 
-      return true;
+      final current = _currentWord;
+      if (current?.id != previousWord?.id ||
+          current?.word != previousWord?.word ||
+          current?.meaning != previousWord?.meaning) {
+        await _stopSpeaking();
+        if (mounted && generation == _loadGeneration) _scheduleAutoSpeech();
+      }
+      return mounted && generation == _loadGeneration;
     } catch (_) {
       if (!mounted || generation != _loadGeneration) {
         return false;
@@ -326,6 +360,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         setState(() {
           _pickerOpen = false;
         });
+        _scheduleAutoSpeech();
       }
     }
   }
@@ -388,6 +423,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       _currentIndex = 0;
       _flipped = false;
     });
+    _scheduleAutoSpeech();
   }
 
   // ==========================================
@@ -408,6 +444,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
       _flipped = false;
     });
+    _scheduleAutoSpeech();
   }
 
   // ==========================================
@@ -428,6 +465,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
       _flipped = false;
     });
+    _scheduleAutoSpeech();
   }
 
   // ==========================================
@@ -444,6 +482,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     setState(() {
       _flipped = !_flipped;
     });
+    _scheduleAutoSpeech();
   }
 
   // ==========================================
@@ -452,6 +491,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   Future<void> _stopSpeaking() async {
     _speechGeneration++;
+    _autoSpeechGeneration++;
 
     if (mounted && _speaking) {
       setState(() {
@@ -467,7 +507,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   }
 
   Future<void> _speakWord(StudyWord word) async {
-    if (_saving || _loadFailed) return;
+    if (_saving || _loadFailed || !_visible || !_appActive || _openingLibrary)
+      return;
 
     if (_speaking) {
       await _stopSpeaking();
@@ -508,7 +549,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
       await _flutterTts.setLanguage(language);
 
-      await _flutterTts.setSpeechRate(0.42);
+      await _flutterTts
+          .setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
 
       await _flutterTts.setPitch(1.0);
 
@@ -651,6 +693,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         setState(() {
           _saving = false;
         });
+        _scheduleAutoSpeech();
       }
     }
   }
@@ -684,14 +727,19 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     if (!mounted) return;
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const S13Vocabulary(),
-      ),
-    );
-
-    if (mounted) {
-      await _reload();
+    _openingLibrary = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const S13Vocabulary(),
+        ),
+      );
+    } finally {
+      _openingLibrary = false;
+      if (mounted) {
+        await _reload();
+        _scheduleAutoSpeech();
+      }
     }
   }
 
