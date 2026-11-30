@@ -542,7 +542,7 @@ class _S13VocabularyState extends State<S13Vocabulary> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Kosakata Saya',
+                'Library',
                 maxLines: 2,
                 style: pageTitleStyle,
               ),

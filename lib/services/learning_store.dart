@@ -579,6 +579,57 @@ class LearningStore {
   }
 
   // ============================================
+  // UBAH TARGET HARIAN DARI PENGATURAN
+  // ============================================
+
+  static Future<int> updateDailyGoal(
+    int selected,
+  ) {
+    return _runExclusive<int>(() async {
+      if (!allowedGoals.contains(selected)) {
+        throw ArgumentError(
+          'Pilihan target tidak valid.',
+        );
+      }
+
+      await _prefs.setInt(
+        _goalKey,
+        selected,
+      );
+
+      _notifyChanged();
+
+      return selected;
+    });
+  }
+
+  // ============================================
+  // RESET PROGRES HARIAN & STREAK
+  // ============================================
+
+  static Future<void> resetProgress() {
+    return _runExclusive<void>(() async {
+      await _prefs.setString(_todayIdsKey, '[]');
+      await _prefs.remove(_dateKey);
+      await _prefs.remove(_streakKey);
+      await _prefs.remove(_lastStudyKey);
+      _notifyChanged();
+    });
+  }
+
+  // ============================================
+  // HAPUS SELURUH KOSAKATA TERSIMPAN
+  // ============================================
+
+  static Future<void> clearAllWords() {
+    return _runExclusive<void>(() async {
+      await _writeWords(const []);
+      await _prefs.setString(_todayIdsKey, '[]');
+      _notifyChanged();
+    });
+  }
+
+  // ============================================
   // RESET PROGRES HARIAN
   //
   // - Target tetap tersimpan.

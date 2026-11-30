@@ -4,6 +4,7 @@ import 'screens/s02_translate_home.dart';
 import 'screens/s04_smart_scan.dart';
 import 'screens/s08_learn_dashboard.dart';
 import 'screens/s13_vocabulary.dart';
+import 'screens/s14_settings.dart';
 import 'widgets/bottom_nav.dart';
 
 // ==========================================
@@ -108,7 +109,7 @@ class MainTabShellState extends State<MainTabShell>
       S04SmartScan(),
       S08LearnDashboard(),
       S13Vocabulary(),
-      _SettingsPlaceholder(),
+      S14Settings(),
     ];
 
     // ANIMATION CONTROLLER
@@ -324,54 +325,5 @@ class _TabShellScope extends InheritedWidget {
     covariant _TabShellScope oldWidget,
   ) {
     return false;
-  }
-}
-
-// ==========================================
-// HALAMAN SETTINGS SEMENTARA
-// ==========================================
-class _SettingsPlaceholder extends StatelessWidget {
-  const _SettingsPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: Color(0xFFF8F9FD),
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.settings_outlined,
-                  color: Color(0xFF4361EE),
-                  size: 48,
-                ),
-                SizedBox(height: 16),
-                Text(
-                  'Settings',
-                  style: TextStyle(
-                    color: Color(0xFF15192D),
-                    fontSize: 23,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                SizedBox(height: 8),
-                Text(
-                  'Pengaturan LastSeen sedang disiapkan.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Color(0xFF8089A1),
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
