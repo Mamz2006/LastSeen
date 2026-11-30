@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/learning_store.dart';
+import '../services/settings_store.dart';
 
 import 'package:lastseen/widgets/bottom_nav.dart';
 import '../nav.dart';
@@ -21,7 +21,8 @@ class S13Vocabulary extends StatefulWidget {
   State<S13Vocabulary> createState() => _S13VocabularyState();
 }
 
-class _S13VocabularyState extends State<S13Vocabulary> {
+class _S13VocabularyState extends State<S13Vocabulary>
+    with WidgetsBindingObserver {
   // ==========================================
   // DESIGN SYSTEM - SMART LEARNING
   // ==========================================
@@ -39,8 +40,6 @@ class _S13VocabularyState extends State<S13Vocabulary> {
   static const Color masteredColor = green;
   static const Color learningColor = primary;
   static const Color reviewColor = orange;
-
-  static const String _storageKey = 'lastseen_vocabulary_v1';
 
   // ==========================================
   // TYPOGRAPHY
@@ -114,7 +113,12 @@ class _S13VocabularyState extends State<S13Vocabulary> {
 
   String _searchQuery = '';
 
-  Future<void> _saveQueue = Future<void>.value();
+  bool _loadFailed = false;
+  bool _tabVisible = false;
+  bool _mutating = false;
+  int _loadGeneration = 0;
+
+  int get _practiceCount => _reviewWords + _learningWords;
 
   // ==========================================
   // VOCABULARY DATA
@@ -165,7 +169,7 @@ class _S13VocabularyState extends State<S13Vocabulary> {
   int get _estimatedReviewMinutes {
     return math.max(
       1,
-      (_reviewWords * 15 / 60).ceil(),
+      (_practiceCount * 15 / 60).ceil(),
     );
   }
 
@@ -201,116 +205,104 @@ class _S13VocabularyState extends State<S13Vocabulary> {
   @override
   void initState() {
     super.initState();
-
+    WidgetsBinding.instance.addObserver(this);
+    LearningStore.changes.addListener(_onWordsChanged);
     _loadVocabulary();
+  }
+
+  void _onWordsChanged() {
+    if (mounted) _loadVocabulary();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible == _tabVisible) return;
+    _tabVisible = visible;
+    if (visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tabVisible) _loadVocabulary(autoPlay: true);
+      });
+    } else {
+      _flutterTts.stop();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadVocabulary();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _flutterTts.stop();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    LearningStore.changes.removeListener(_onWordsChanged);
     _pageController.dispose();
     _searchController.dispose();
-
     _flutterTts.stop();
-
     super.dispose();
   }
 
-  // ==========================================
-  // LOAD VOCABULARY
-  // ==========================================
-
-  Future<void> _loadVocabulary() async {
+  // LearningStore adalah satu-satunya sumber data kosakata.
+  // Data Library lama tidak diimpor otomatis karena dapat berisi dummy.
+  Future<void> _loadVocabulary({bool autoPlay = false}) async {
+    final generation = ++_loadGeneration;
     try {
-      final preferences = await SharedPreferences.getInstance();
-
-      final saved = preferences.getString(
-        _storageKey,
-      );
-
-      // Jika belum ada data yang tersimpan,
-      // daftar kosakata tetap kosong.
-      if (saved == null || saved.trim().isEmpty) {
-        return;
-      }
-
-      final decoded = jsonDecode(saved);
-
-      if (decoded is! List) {
-        throw const FormatException(
-          'Format kosakata tidak valid.',
-        );
-      }
-
-      final restored = decoded.map((item) {
-        return VocabCard.fromJson(
-          Map<String, dynamic>.from(item as Map),
-        );
-      }).toList();
-
-      if (!mounted) return;
-
+      final words = await LearningStore.getWords();
+      if (!mounted || generation != _loadGeneration) return;
+      final oldId = _vocab.isNotEmpty && cardIndex < _vocab.length
+          ? _vocab[cardIndex].id
+          : null;
+      final restored = words.map(VocabCard.fromStudyWord).toList();
+      final nextIndex = restored.indexWhere((word) => word.id == oldId);
       setState(() {
         _vocab
           ..clear()
           ..addAll(restored);
-
-        cardIndex = 0;
-        showFront = true;
+        cardIndex = nextIndex >= 0 ? nextIndex : 0;
+        if (nextIndex < 0) showFront = true;
+        _loading = false;
+        _loadFailed = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || generation != _loadGeneration) return;
+        if (_vocab.isNotEmpty && _pageController.hasClients) {
+          final page = _pageController.page;
+          if (page != null && page.round() != cardIndex) {
+            _pageController.jumpToPage(cardIndex);
+          }
+        }
+        if (autoPlay) _autoSpeakCurrent();
       });
     } catch (_) {
-      if (mounted) {
-        _showMessage(
-          'Data kosakata belum berhasil dimuat.',
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+      _showMessage('Data kosakata belum berhasil dimuat.');
     }
   }
 
-  // ==========================================
-  // SAVE VOCABULARY
-  // ==========================================
-
-  Future<bool> _saveVocabulary() {
-    final snapshot = jsonEncode(
-      _vocab.map((word) => word.toJson()).toList(),
-    );
-
-    final operation = _saveQueue.then((_) async {
-      try {
-        final preferences = await SharedPreferences.getInstance();
-
-        final saved = await preferences.setString(
-          _storageKey,
-          snapshot,
-        );
-
-        if (!saved) {
-          throw StateError(
-            'Kosakata gagal disimpan.',
-          );
-        }
-
-        return true;
-      } catch (_) {
-        if (mounted) {
-          _showMessage(
-            'Perubahan kosakata belum berhasil disimpan.',
-          );
-        }
-
-        return false;
-      }
-    });
-
-    _saveQueue = operation.then<void>((_) {});
-
-    return operation;
+  void _autoSpeakCurrent() {
+    if (!mounted ||
+        !_tabVisible ||
+        _reviewing ||
+        _loading ||
+        _loadFailed ||
+        _vocab.isEmpty ||
+        cardIndex >= _vocab.length ||
+        !SettingsStore.notifier.value.autoPlayAudio ||
+        ModalRoute.of(context)?.isCurrent == false) return;
+    final word = _vocab[cardIndex];
+    _speak(showFront ? word.english : word.indonesia,
+        language: showFront ? 'en-US' : 'id-ID');
   }
 
   // ==========================================
@@ -382,7 +374,8 @@ class _S13VocabularyState extends State<S13Vocabulary> {
       }
 
       await _flutterTts.setLanguage(language);
-      await _flutterTts.setSpeechRate(0.42);
+      await _flutterTts
+          .setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
       await _flutterTts.setPitch(1.0);
       await _flutterTts.setVolume(1.0);
       await _flutterTts.awaitSpeakCompletion(true);
@@ -680,6 +673,7 @@ class _S13VocabularyState extends State<S13Vocabulary> {
                 cardIndex = index;
                 showFront = true;
               });
+              _autoSpeakCurrent();
             },
             itemBuilder: (context, index) {
               final word = _vocab[index];
@@ -779,6 +773,7 @@ class _S13VocabularyState extends State<S13Vocabulary> {
               setState(() {
                 showFront = !showFront;
               });
+              _autoSpeakCurrent();
             },
             child: Stack(
               children: [
@@ -1951,14 +1946,25 @@ class _S13VocabularyState extends State<S13Vocabulary> {
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(20),
                             ),
-                            onSelected: (_) {
-                              setState(() {
+                            onSelected: (_) async {
+                              if (_mutating) return;
+                              _mutating = true;
+                              try {
+                                final saved =
+                                    await LearningStore.updateWordLevel(
+                                  wordId: word.id,
+                                  level: _wordLevel(status),
+                                );
+                                if (!saved)
+                                  throw StateError('Kosakata tidak ditemukan.');
                                 word.status = status;
-                              });
-
-                              setSheetState(() {});
-
-                              _saveVocabulary();
+                                if (sheetContext.mounted) setSheetState(() {});
+                                await _loadVocabulary();
+                              } catch (_) {
+                                _showMessage('Status kosakata gagal disimpan.');
+                              } finally {
+                                _mutating = false;
+                              }
                             },
                           );
                         },
@@ -2068,30 +2074,37 @@ class _S13VocabularyState extends State<S13Vocabulary> {
 
     if (!mounted || result == null) return;
 
-    setState(() {
+    if (_mutating || _loadFailed) return;
+    _mutating = true;
+    try {
       if (existing == null) {
-        _vocab.add(result);
+        await LearningStore.addWord(
+          word: result.english,
+          meaning: result.indonesia,
+          exampleEnglish: result.example,
+        );
       } else {
-        final index = _vocab.indexOf(existing);
-
-        if (index >= 0) {
-          _vocab[index] = result;
-        }
+        await LearningStore.updateWord(
+          wordId: existing.id,
+          word: result.english,
+          meaning: result.indonesia,
+          exampleEnglish: result.example,
+        );
       }
-
-      filterIndex = 0;
-      showFront = true;
-    });
-
-    final saved = await _saveVocabulary();
-
-    if (!mounted || !saved) return;
-
-    _showMessage(
-      existing == null
+      if (!mounted) return;
+      setState(() {
+        filterIndex = 0;
+        showFront = true;
+      });
+      await _loadVocabulary();
+      _showMessage(existing == null
           ? 'Kosakata baru ditambahkan.'
-          : 'Kosakata berhasil diperbarui.',
-    );
+          : 'Kosakata berhasil diperbarui.');
+    } catch (_) {
+      _showMessage('Kosakata gagal disimpan. Periksa apakah sudah ada.');
+    } finally {
+      _mutating = false;
+    }
   }
 
   // ==========================================
@@ -2156,36 +2169,19 @@ class _S13VocabularyState extends State<S13Vocabulary> {
       return;
     }
 
-    setState(() {
-      _vocab.remove(word);
-
-      cardIndex = _vocab.isEmpty
-          ? 0
-          : cardIndex
-              .clamp(
-                0,
-                _vocab.length - 1,
-              )
-              .toInt();
-
-      showFront = true;
-    });
-
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) {
-        if (mounted && _vocab.isNotEmpty && _pageController.hasClients) {
-          _pageController.jumpToPage(cardIndex);
-        }
-      },
-    );
-
-    final saved = await _saveVocabulary();
-
-    if (!mounted || !saved) return;
-
-    _showMessage(
-      'Kosakata telah dihapus.',
-    );
+    if (_mutating || _loadFailed) return;
+    _mutating = true;
+    try {
+      if (!await LearningStore.deleteWord(word.id)) {
+        throw StateError('Kosakata tidak ditemukan.');
+      }
+      await _loadVocabulary();
+      _showMessage('Kosakata telah dihapus.');
+    } catch (_) {
+      _showMessage('Kosakata gagal dihapus.');
+    } finally {
+      _mutating = false;
+    }
   }
 
   // ==========================================
@@ -2197,7 +2193,8 @@ class _S13VocabularyState extends State<S13Vocabulary> {
     // Tombol tidak aktif apabila belum
     // terdapat kosakata yang perlu review.
 
-    final enabled = !_loading && !_reviewing && _reviewWords > 0;
+    final enabled =
+        !_loading && !_loadFailed && !_reviewing && _practiceCount > 0;
 
     return Container(
       decoration: BoxDecoration(
@@ -2252,8 +2249,8 @@ class _S13VocabularyState extends State<S13Vocabulary> {
                 const SizedBox(width: 11),
                 Expanded(
                   child: Text(
-                    _reviewWords > 0
-                        ? 'Mulai Review · $_reviewWords kata'
+                    _practiceCount > 0
+                        ? 'Mulai Review · $_practiceCount kata'
                         : 'Mulai Review',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -2263,7 +2260,7 @@ class _S13VocabularyState extends State<S13Vocabulary> {
                     ),
                   ),
                 ),
-                if (_reviewWords > 0) ...[
+                if (_practiceCount > 0) ...[
                   const SizedBox(width: 7),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -2300,15 +2297,14 @@ class _S13VocabularyState extends State<S13Vocabulary> {
   // ==========================================
 
   Future<void> _startReview() async {
-    if (_reviewing || _vocab.isEmpty || _reviewWords == 0) {
+    if (_reviewing || _loadFailed || _practiceCount == 0) {
       return;
     }
 
-    final reviewCards = _vocab
-        .where(
-          (word) => word.status == VocabStatus.review,
-        )
-        .toList();
+    final reviewCards = [
+      ..._vocab.where((word) => word.status == VocabStatus.review),
+      ..._vocab.where((word) => word.status == VocabStatus.learning),
+    ];
 
     if (reviewCards.isEmpty) return;
 
@@ -2327,19 +2323,22 @@ class _S13VocabularyState extends State<S13Vocabulary> {
             return _VocabularyReviewSession(
               cards: reviewCards,
               onRated: (word, status) async {
-                if (!mounted) return;
-
-                setState(() {
-                  word.status = status;
-                });
-
-                await _saveVocabulary();
+                if (await LearningStore.getWordById(word.id) == null) {
+                  throw StateError('Kosakata tidak ditemukan.');
+                }
+                await LearningStore.reviewWord(
+                  wordId: word.id,
+                  level: _wordLevel(status),
+                );
               },
             );
           },
         ),
       );
     } finally {
+      if (mounted) {
+        await _loadVocabulary();
+      }
       if (mounted) {
         setState(() {
           _reviewing = false;
@@ -2370,93 +2369,28 @@ class _S13VocabularyState extends State<S13Vocabulary> {
                         color: primary,
                       ),
                     )
-                  : Stack(
-                      children: [
-                        // Background lembut.
-                        const Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  Color(0xFFECEFFD),
-                                  background,
-                                  background,
-                                ],
-                                stops: [
-                                  0.0,
-                                  0.42,
-                                  1.0,
-                                ],
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        // Content.
-                        Positioned.fill(
-                          child: ListView(
-                            physics: const BouncingScrollPhysics(),
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: EdgeInsets.fromLTRB(
-                              20,
-                              18,
-                              20,
-                              keyboardVisible ? 25 : 110,
-                            ),
-                            children: [
-                              // Header.
-                              _buildHeader(),
-
-                              // Pencarian.
-                              _buildSearchField(),
-
-                              const SizedBox(height: 22),
-
-                              // Flashcard atau empty state.
-                              _buildFlashcardCarousel(),
-
-                              const SizedBox(height: 18),
-
-                              // Statistik berdasarkan data asli.
-                              _buildProgressCard(),
-
-                              const SizedBox(height: 18),
-
-                              // Filter koleksi.
-                              _buildFilters(),
-
-                              const SizedBox(height: 17),
-
-                              // Daftar kosakata.
-                              _buildVocabularyList(),
-                            ],
-                          ),
-                        ),
-
-                        // Bottom fade.
-                        if (!keyboardVisible)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: IgnorePointer(
-                              child: Container(
-                                height: 108,
+                  : _loadFailed
+                      ? Center(
+                          child: TextButton.icon(
+                          onPressed: () => _loadVocabulary(),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Gagal memuat. Coba lagi'),
+                        ))
+                      : Stack(
+                          children: [
+                            // Background lembut.
+                            const Positioned.fill(
+                              child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     colors: [
-                                      background.withValues(
-                                        alpha: 0,
-                                      ),
+                                      Color(0xFFECEFFD),
                                       background,
                                       background,
                                     ],
-                                    stops: const [
+                                    stops: [
                                       0.0,
-                                      0.65,
+                                      0.42,
                                       1.0,
                                     ],
                                     begin: Alignment.topCenter,
@@ -2465,18 +2399,90 @@ class _S13VocabularyState extends State<S13Vocabulary> {
                                 ),
                               ),
                             ),
-                          ),
 
-                        // Floating review.
-                        if (!keyboardVisible)
-                          Positioned(
-                            left: 20,
-                            right: 20,
-                            bottom: 18,
-                            child: _buildReviewButton(),
-                          ),
-                      ],
-                    ),
+                            // Content.
+                            Positioned.fill(
+                              child: ListView(
+                                physics: const BouncingScrollPhysics(),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding: EdgeInsets.fromLTRB(
+                                  20,
+                                  18,
+                                  20,
+                                  keyboardVisible ? 25 : 110,
+                                ),
+                                children: [
+                                  // Header.
+                                  _buildHeader(),
+
+                                  // Pencarian.
+                                  _buildSearchField(),
+
+                                  const SizedBox(height: 22),
+
+                                  // Flashcard atau empty state.
+                                  _buildFlashcardCarousel(),
+
+                                  const SizedBox(height: 18),
+
+                                  // Statistik berdasarkan data asli.
+                                  _buildProgressCard(),
+
+                                  const SizedBox(height: 18),
+
+                                  // Filter koleksi.
+                                  _buildFilters(),
+
+                                  const SizedBox(height: 17),
+
+                                  // Daftar kosakata.
+                                  _buildVocabularyList(),
+                                ],
+                              ),
+                            ),
+
+                            // Bottom fade.
+                            if (!keyboardVisible)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    height: 108,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          background.withValues(
+                                            alpha: 0,
+                                          ),
+                                          background,
+                                          background,
+                                        ],
+                                        stops: const [
+                                          0.0,
+                                          0.65,
+                                          1.0,
+                                        ],
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                            // Floating review.
+                            if (!keyboardVisible)
+                              Positioned(
+                                left: 20,
+                                right: 20,
+                                bottom: 18,
+                                child: _buildReviewButton(),
+                              ),
+                          ],
+                        ),
             ),
 
             // Bottom navigation LastSeen.
@@ -2510,46 +2516,38 @@ enum VocabStatus {
 // VOCABULARY MODEL
 // ==========================================
 
+WordLevel _wordLevel(VocabStatus status) => switch (status) {
+      VocabStatus.learning => WordLevel.newWord,
+      VocabStatus.review => WordLevel.review,
+      VocabStatus.mastered => WordLevel.mastered,
+    };
+
 class VocabCard {
+  final String id;
   final String english;
   final String indonesia;
   final String example;
-
   VocabStatus status;
 
   VocabCard(
     this.english,
     this.indonesia,
     this.example, {
+    this.id = '',
     this.status = VocabStatus.review,
   });
 
-  Map<String, dynamic> toJson() {
-    return {
-      'english': english,
-      'indonesia': indonesia,
-      'example': example,
-      'status': status.name,
-    };
-  }
-
-  factory VocabCard.fromJson(
-    Map<String, dynamic> json,
-  ) {
-    final statusName = json['status']?.toString() ?? 'review';
-
-    final status = VocabStatus.values.firstWhere(
-      (item) => item.name == statusName,
-      orElse: () => VocabStatus.review,
-    );
-
-    return VocabCard(
-      json['english']?.toString() ?? '',
-      json['indonesia']?.toString() ?? '',
-      json['example']?.toString() ?? '',
-      status: status,
-    );
-  }
+  factory VocabCard.fromStudyWord(StudyWord word) => VocabCard(
+        word.word,
+        word.meaning,
+        word.exampleEnglish,
+        id: word.id,
+        status: switch (word.level) {
+          WordLevel.newWord => VocabStatus.learning,
+          WordLevel.review => VocabStatus.review,
+          WordLevel.mastered => VocabStatus.mastered,
+        },
+      );
 }
 
 // ==========================================
@@ -2625,7 +2623,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
 
     final duplicate = widget.vocabulary.any(
       (word) =>
-          !identical(word, widget.existing) &&
+          word.id != widget.existing?.id &&
           word.english.trim().toLowerCase() == english.toLowerCase() &&
           word.indonesia.trim().toLowerCase() == indonesia.toLowerCase(),
     );
@@ -2934,6 +2932,13 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
         _index++;
         _revealed = false;
       });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Hasil review gagal disimpan. Coba lagi.')),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() {
