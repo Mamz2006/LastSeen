@@ -16,7 +16,7 @@ import '../widgets/bottom_nav.dart';
 //
 // Fitur:
 // - Paket Bahasa Offline untuk Terjemahan Tanpa Jaringan
-// - Tema Tampilan (Terang / Gelap / Ikuti Sistem)
+// - Tema Tampilan (Terang / Gelap)
 // - Bahasa Aplikasi (Indonesia / English)
 // - Pengingat Belajar (Jadwal Jam & Hari)
 // - Target Belajar, Kecepatan Suara TTS, & Data Lokal
@@ -58,7 +58,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   bool _tabVisible = false;
   bool _speakingTest = false;
 
-  final Map<String, double> _downloadingPacks = {};
+  bool _loadFailed = false;
+  int _reloadGeneration = 0;
 
   Timer? _reloadTimer;
 
@@ -147,6 +148,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // ==========================================
 
   Future<void> _reload() async {
+    final generation = ++_reloadGeneration;
     try {
       final results = await Future.wait<Object>([
         SettingsStore.load(),
@@ -154,32 +156,34 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         _readLibraryWordCount(),
       ]);
 
-      if (!mounted) return;
+      if (!mounted || generation != _reloadGeneration) return;
 
       setState(() {
-        _settings = results[0] as AppSettings;
+        _loadFailed = false;
+        _settings = SettingsStore.notifier.value;
         _snapshot = results[1] as LearningSnapshot;
         _libraryCount = results[2] as int;
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _reloadGeneration) return;
       setState(() {
         _loading = false;
+        _loadFailed = true;
       });
     }
   }
 
   Future<int> _readLibraryWordCount() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_libraryStorageKey);
-      if (raw == null || raw.trim().isEmpty) return 0;
-      final decoded = jsonDecode(raw);
-      return decoded is List ? decoded.length : 0;
-    } catch (_) {
-      return 0;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final raw = prefs.getString(_libraryStorageKey);
+    if (raw == null || raw.trim().isEmpty) return 0;
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) {
+      throw const FormatException('Format Library tidak valid.');
     }
+    return decoded.length;
   }
 
   // ==========================================
@@ -217,32 +221,23 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     AppSettings Function(AppSettings current) transform, {
     String? feedback,
   }) async {
+    if (!mounted || _busy || _loadFailed) return;
     _triggerHaptic();
-
-    final previous = _settings;
-    final optimistic = transform(previous);
-    setState(() {
-      _settings = optimistic;
-    });
-
+    setState(() => _busy = true);
+    _reloadGeneration++;
     try {
-      final saved = await SettingsStore.save(optimistic);
+      final saved = await SettingsStore.update(transform);
       if (!mounted) return;
-      setState(() {
-        _settings = saved;
-      });
-      if (feedback != null) {
-        _showSnack(feedback);
-      }
+      setState(() => _settings = saved);
+      if (feedback != null) _showSnack(feedback);
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _settings = previous;
-      });
       _showSnack(
         _tr('Gagal menyimpan pengaturan.', 'Failed to save settings.'),
         isError: true,
       );
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -265,8 +260,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     try {
       await _tts.stop();
 
-      final language =
-          _settings.defaultEnglishToIndonesian ? 'en-US' : 'id-ID';
+      final language = _settings.defaultEnglishToIndonesian ? 'en-US' : 'id-ID';
       final sampleText = _settings.defaultEnglishToIndonesian
           ? 'Learning new words every day builds confidence.'
           : 'Belajar kosakata setiap hari meningkatkan kepercayaan diri.';
@@ -316,67 +310,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // PAKET BAHASA OFFLINE (DOWNLOAD / HAPUS)
   // ==========================================
 
-  Future<void> _downloadOfflinePack(
-    OfflineLanguagePack pack,
-    StateSetter setSheetState,
-  ) async {
-    if (_downloadingPacks.containsKey(pack.code)) return;
-    _triggerHaptic();
-
-    setState(() => _downloadingPacks[pack.code] = 0.15);
-    setSheetState(() {});
-
-    for (final progress in [0.40, 0.72, 1.0]) {
-      await Future<void>.delayed(const Duration(milliseconds: 240));
-      if (!mounted) return;
-      setState(() => _downloadingPacks[pack.code] = progress);
-      setSheetState(() {});
-    }
-
-    final updatedCodes = {
-      ..._settings.downloadedLanguageCodes,
-      pack.code,
-    }.toList();
-
-    await _updateSetting(
-      (s) => s.copyWith(downloadedLanguageCodes: updatedCodes),
-    );
-
-    if (!mounted) return;
-    setState(() => _downloadingPacks.remove(pack.code));
-    setSheetState(() {});
-
-    _showSnack(
-      _tr(
-        'Paket offline ${pack.displayName(_settings.appLanguage)} siap digunakan.',
-        '${pack.displayName(_settings.appLanguage)} offline pack is ready.',
-      ),
-    );
-  }
-
-  Future<void> _removeOfflinePack(
-    OfflineLanguagePack pack,
-    StateSetter setSheetState,
-  ) async {
-    _triggerHaptic();
-    final updatedCodes = _settings.downloadedLanguageCodes
-        .where((code) => code != pack.code)
-        .toList();
-
-    await _updateSetting(
-      (s) => s.copyWith(downloadedLanguageCodes: updatedCodes),
-    );
-
-    if (!mounted) return;
-    setSheetState(() {});
-    _showSnack(
-      _tr(
-        'Paket offline ${pack.displayName(_settings.appLanguage)} dihapus.',
-        '${pack.displayName(_settings.appLanguage)} offline pack removed.',
-      ),
-    );
-  }
-
   Future<void> _openOfflinePacksSheet() async {
     if (_busy) return;
     _triggerHaptic();
@@ -399,8 +332,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
               border: _border,
               title: _tr('Paket bahasa offline', 'Offline language packs'),
               subtitle: _tr(
-                'Unduh paket bahasa agar fitur terjemahan tetap bisa dipakai tanpa koneksi internet.',
-                'Download language packs so you can translate without an internet connection.',
+                'Model bahasa belum tersedia. Unduhan akan diaktifkan setelah model terhubung.',
+                'Language models are not available yet. Downloads will be enabled after integration.',
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -451,8 +384,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   const SizedBox(height: 2),
                                   Text(
                                     _tr(
-                                      'Tersimpan lokal di perangkat',
-                                      'Stored locally on this device',
+                                      'Model bahasa belum tersedia',
+                                      'Language models not available yet',
                                     ),
                                     style: TextStyle(
                                       color: _muted,
@@ -506,9 +439,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 14),
                   ...packs.map((pack) {
-                    final downloadingProgress = _downloadingPacks[pack.code];
-                    final isDownloading = downloadingProgress != null;
-
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Container(
@@ -567,7 +497,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                       ),
                                       const SizedBox(height: 2),
                                       Text(
-                                        '${pack.nativeName} • ${pack.sizeMb} MB',
+                                        pack.nativeName,
                                         style: TextStyle(
                                           color: _muted,
                                           fontSize: 12,
@@ -577,112 +507,23 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                if (isDownloading)
-                                  SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      value: downloadingProgress,
-                                      strokeWidth: 2.5,
-                                      color: primary,
-                                    ),
-                                  )
-                                else if (pack.downloaded)
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 9,
-                                          vertical: 5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: _badgeBg(
-                                            const Color(0xFFDDF7EB),
-                                            const Color(0xFF15382C),
-                                          ),
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                        ),
-                                        child: Text(
-                                          _tr('Offline', 'Offline'),
-                                          style: const TextStyle(
-                                            color: green,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      IconButton(
-                                        tooltip: _tr(
-                                          'Hapus paket',
-                                          'Remove pack',
-                                        ),
-                                        onPressed: () => _removeOfflinePack(
-                                          pack,
-                                          setSheetState,
-                                        ),
-                                        icon: Icon(
-                                          Icons.delete_outline_rounded,
-                                          color: _muted,
-                                          size: 20,
-                                        ),
-                                        constraints: const BoxConstraints(
-                                          minWidth: 34,
-                                          minHeight: 34,
-                                        ),
-                                        padding: EdgeInsets.zero,
-                                      ),
-                                    ],
-                                  )
-                                else
-                                  ElevatedButton.icon(
-                                    onPressed: () => _downloadOfflinePack(
-                                      pack,
-                                      setSheetState,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.download_rounded,
-                                      size: 16,
-                                    ),
-                                    label: Text(
-                                      _tr('Unduh', 'Download'),
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: primary,
-                                      foregroundColor: Colors.white,
-                                      elevation: 0,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 8,
-                                      ),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
+                                ElevatedButton.icon(
+                                  onPressed: null,
+                                  icon: const Icon(Icons.download_rounded,
+                                      size: 16),
+                                  label: Text(
+                                      _tr('Belum tersedia', 'Unavailable')),
+                                  style: ElevatedButton.styleFrom(
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
                                     ),
                                   ),
+                                ),
                               ],
                             ),
-                            if (isDownloading) ...[
-                              const SizedBox(height: 10),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: LinearProgressIndicator(
-                                  value: downloadingProgress,
-                                  minHeight: 5,
-                                  backgroundColor: _border,
-                                  color: primary,
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
@@ -739,8 +580,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   'Tampilan cerah dan bersih untuk penggunaan siang hari',
                   'Bright and clean interface for daytime use',
                 ),
-                selected:
-                    _settings.themePreference == AppThemePreference.light,
+                selected: _settings.themePreference == AppThemePreference.light,
                 surfaceSoft: _surfaceSoft,
                 ink: _ink,
                 muted: _muted,
@@ -757,8 +597,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   'Nyaman di mata saat belajar atau memindai di malam hari',
                   'Comfortable on the eyes when studying at night',
                 ),
-                selected:
-                    _settings.themePreference == AppThemePreference.dark,
+                selected: _settings.themePreference == AppThemePreference.dark,
                 surfaceSoft: _surfaceSoft,
                 ink: _ink,
                 muted: _muted,
@@ -862,8 +701,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   String _reminderSummary() {
     if (!_settings.studyReminderEnabled) {
       return _tr(
-        'Belum aktif • Nyalakan pengingat harian',
-        'Off • Turn on daily study reminders',
+        'Jadwal belum aktif • Notifikasi belum tersedia',
+        'Schedule off • Notifications unavailable',
       );
     }
 
@@ -871,7 +710,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     final daysText = daysCount == 7
         ? _tr('Setiap hari', 'Every day')
         : _tr('$daysCount hari/minggu', '$daysCount days/week');
-    return '${_settings.formattedReminderTime} • $daysText';
+    return '${_settings.formattedReminderTime} • $daysText • ${_tr('Notifikasi belum tersedia', 'Notifications unavailable')}';
   }
 
   Future<void> _openReminderSheet() async {
@@ -884,8 +723,24 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     final days = _settings.reminderDays.toSet();
 
     final dayLabels = _isEn
-        ? const [(1, 'Mon'), (2, 'Tue'), (3, 'Wed'), (4, 'Thu'), (5, 'Fri'), (6, 'Sat'), (7, 'Sun')]
-        : const [(1, 'Sen'), (2, 'Sel'), (3, 'Rab'), (4, 'Kam'), (5, 'Jum'), (6, 'Sab'), (7, 'Min')];
+        ? const [
+            (1, 'Mon'),
+            (2, 'Tue'),
+            (3, 'Wed'),
+            (4, 'Thu'),
+            (5, 'Fri'),
+            (6, 'Sat'),
+            (7, 'Sun')
+          ]
+        : const [
+            (1, 'Sen'),
+            (2, 'Sel'),
+            (3, 'Rab'),
+            (4, 'Kam'),
+            (5, 'Jum'),
+            (6, 'Sab'),
+            (7, 'Min')
+          ];
 
     const presets = [
       (7, 0, '07:00'),
@@ -911,8 +766,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
               border: _border,
               title: _tr('Pengingat belajar', 'Study reminder'),
               subtitle: _tr(
-                'Atur jadwal rutin agar target kosakata harianmu tidak terlewat.',
-                'Set a routine schedule so you never miss your daily vocabulary goal.',
+                'Jadwal dapat disimpan, tetapi notifikasi belum tersedia.',
+                'Schedules can be saved, but notifications are not available yet.',
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -949,7 +804,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            _tr('Aktifkan pengingat', 'Enable reminder'),
+                            _tr('Simpan jadwal aktif', 'Enable saved schedule'),
                             style: TextStyle(
                               color: _ink,
                               fontSize: 14,
@@ -1192,8 +1047,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       ),
       feedback: enabled
           ? _tr(
-              'Pengingat belajar disimpan untuk ${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}.',
-              'Study reminder saved for ${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}.',
+              'Jadwal disimpan. Notifikasi belum tersedia.',
+              'Schedule saved. Notifications unavailable.',
             )
           : _tr('Pengingat belajar dimatikan.', 'Study reminder turned off.'),
     );
@@ -1235,6 +1090,11 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     ];
 
     final currentGoal = _snapshot.dailyGoal;
+    if (currentGoal != null) {
+      _showSnack(_tr(
+          'Target harianmu sudah dipilih.', 'Your daily goal is already set.'));
+      return;
+    }
 
     final selected = await showModalBottomSheet<int>(
       context: context,
@@ -1248,8 +1108,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           border: _border,
           title: _tr('Target belajar harian', 'Daily study goal'),
           subtitle: _tr(
-            'Sesuaikan ritme belajar kosakata per hari sesuai waktumu.',
-            'Adjust your daily vocabulary pace to match your schedule.',
+            'Pilih target belajar harian satu kali.',
+            'Choose your daily vocabulary goal once.',
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1281,7 +1141,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     if (selected == null || !mounted || selected == currentGoal) return;
 
     try {
-      await LearningStore.updateDailyGoal(selected);
+      await LearningStore.chooseGoalOnce(selected);
       await _reload();
       _showSnack(
         _tr(
@@ -1637,8 +1497,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           border: _border,
           title: _tr('Ringkasan data lokal', 'Local storage summary'),
           subtitle: _tr(
-            'Seluruh kosakata, paket bahasa offline, dan progres belajarmu tersimpan aman di perangkat ini.',
-            'All vocabulary, offline language packs, and study progress are stored locally on this device.',
+            'Kosakata Library dan Smart Learning masih disimpan terpisah. Model offline belum tersedia.',
+            'Library and Smart Learning vocabulary are stored separately. Offline models are unavailable.',
           ),
           child: Container(
             padding: const EdgeInsets.all(18),
@@ -1756,18 +1616,19 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         _badgeBg(const Color(0xFFF0E8FF), const Color(0xFF2F234E)),
         _tr('2. Terjemahkan & Mode Offline', '2. Translate & Offline Mode'),
         _tr(
-          'Unduh paket bahasa offline di Pengaturan agar kamu tetap bisa menerjemahkan saat tanpa jaringan.',
-          'Download offline language packs in Settings to keep translating without internet.',
+          'Penerjemahan offline menunggu integrasi model bahasa.',
+          'Offline translation requires language model integration.',
         ),
       ),
       (
         Icons.school_outlined,
         green,
         _badgeBg(const Color(0xFFDDF7EB), const Color(0xFF15382C)),
-        _tr('3. Latih dengan Flashcard & Quiz', '3. Practice with Flashcards & Quiz'),
+        _tr('3. Latih dengan Flashcard & Quiz',
+            '3. Practice with Flashcards & Quiz'),
         _tr(
-          'Aktifkan pengingat belajar harian dan pantau target kosakata di tab Learn.',
-          'Enable daily study reminders and track your vocabulary goal in the Learn tab.',
+          'Pantau target kosakata di tab Learn. Jadwal pengingat dapat disimpan, tetapi notifikasi belum tersedia.',
+          'Track your vocabulary goal in Learn. Reminder schedules can be saved, but notifications are unavailable.',
         ),
       ),
     ];
@@ -1883,8 +1744,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                     'On-device OCR processing',
                   ),
                   description: _tr(
-                    'Pemindaian teks kamera menggunakan Google ML Kit di perangkat dan foto sementara otomatis dibersihkan.',
-                    'Camera text scanning runs on-device via Google ML Kit and temporary photos are cleaned automatically.',
+                    'Pemindaian teks kamera menggunakan Google ML Kit di perangkat.',
+                    'Camera text scanning runs on-device via Google ML Kit.',
                   ),
                   ink: _ink,
                   muted: _muted,
@@ -1901,8 +1762,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                     'Local study data & offline packs',
                   ),
                   description: _tr(
-                    'Target harian, jadwal pengingat, paket bahasa offline, dan kosakata disimpan lokal tanpa perlu login.',
-                    'Daily goals, reminder schedules, offline packs, and vocabulary are stored locally without requiring an account.',
+                    'Target harian, jadwal pengingat, dan kosakata disimpan lokal. Model offline belum tersedia.',
+                    'Daily goals, reminder schedules, and vocabulary are stored locally. Offline models are unavailable.',
                   ),
                   ink: _ink,
                   muted: _muted,
@@ -2000,8 +1861,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         'Restore default settings?',
       ),
       description: _tr(
-        'Tema, bahasa aplikasi, jadwal pengingat, dan kecepatan suara akan dikembalikan ke bawaan. Kosakata tidak dihapus.',
-        'Theme, app language, reminder schedule, and voice speed will be reset to defaults. Your vocabulary stays safe.',
+        'Profil, tema, bahasa aplikasi, jadwal pengingat, dan kecepatan suara akan dikembalikan ke bawaan. Kosakata tidak dihapus.',
+        'Profile, theme, app language, reminder schedule, and voice speed will be reset to defaults. Vocabulary is not deleted.',
       ),
       confirmLabel: _tr('Reset pengaturan', 'Reset settings'),
       confirmColor: primary,
@@ -2086,7 +1947,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     try {
       await LearningStore.clearAllWords();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_libraryStorageKey);
+      final removed = await prefs.remove(_libraryStorageKey);
+      if (!removed) throw StateError('Gagal menghapus data Library.');
       await _reload();
       _showSnack(
         _tr(
@@ -2315,7 +2177,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                           child: Text(
                             goal == null
                                 ? _tr('Pilih', 'Select')
-                                : _tr('Ubah', 'Edit'),
+                                : _tr('Lihat', 'View'),
                             style: const TextStyle(
                               color: primary,
                               fontSize: 13,
@@ -2332,7 +2194,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   children: [
                     _heroStatPill(
                       '$totalWords',
-                      _tr('Tersimpan', 'Saved'),
+                      _tr('Kata Learn', 'Learn words'),
                     ),
                     const SizedBox(width: 8),
                     _heroStatPill(
@@ -2594,9 +2456,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
               activeThumbColor: Colors.white,
               activeTrackColor: primary,
               inactiveThumbColor: Colors.white,
-              inactiveTrackColor: _isDark
-                  ? const Color(0xFF343E5E)
-                  : const Color(0xFFD5DCEB),
+              inactiveTrackColor:
+                  _isDark ? const Color(0xFF343E5E) : const Color(0xFFD5DCEB),
               trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
             ),
           ],
@@ -2624,437 +2485,459 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   ? const Center(
                       child: CircularProgressIndicator(color: primary),
                     )
-                  : ListView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-                      children: [
-                        _buildHeader(),
-                        const SizedBox(height: 22),
-                        _buildHeroCard(),
-                        const SizedBox(height: 24),
+                  : _loadFailed
+                      ? Center(
+                          child: TextButton.icon(
+                            onPressed: () {
+                              setState(() => _loading = true);
+                              _reload();
+                            },
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: Text(_tr('Gagal memuat data. Coba lagi',
+                                'Failed to load. Retry')),
+                          ),
+                        )
+                      : ListView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+                          children: [
+                            _buildHeader(),
+                            const SizedBox(height: 22),
+                            _buildHeroCard(),
+                            const SizedBox(height: 24),
 
-                        // ==============================
-                        // TERJEMAHAN & PAKET OFFLINE
-                        // ==============================
-                        _sectionLabel(
-                          _tr('Terjemahan & Bahasa', 'Translation & Languages'),
-                        ),
-                        _settingsCard([
-                          _navigationTile(
-                            icon: Icons.cloud_download_outlined,
-                            iconColor: green,
-                            iconBg: _badgeBg(
-                              const Color(0xFFDDF7EB),
-                              const Color(0xFF15382C),
+                            // ==============================
+                            // TERJEMAHAN & PAKET OFFLINE
+                            // ==============================
+                            _sectionLabel(
+                              _tr('Terjemahan & Bahasa',
+                                  'Translation & Languages'),
                             ),
-                            title: _tr(
-                              'Paket bahasa offline',
-                              'Offline language packs',
-                            ),
-                            subtitle: _tr(
-                              'Terjemahkan tanpa jaringan (${_settings.downloadedPackSizeMb} MB terpakai)',
-                              'Translate without internet (${_settings.downloadedPackSizeMb} MB used)',
-                            ),
-                            trailingBadge: _tr(
-                              '${_settings.downloadedPackCount} bahasa',
-                              '${_settings.downloadedPackCount} packs',
-                            ),
-                            trailingBadgeColor: green,
-                            trailingBadgeBg: _badgeBg(
-                              const Color(0xFFDDF7EB),
-                              const Color(0xFF15382C),
-                            ),
-                            onTap: _openOfflinePacksSheet,
-                          ),
-                          _navigationTile(
-                            icon: Icons.translate_rounded,
-                            iconColor: primary,
-                            iconBg: _badgeBg(
-                              const Color(0xFFE9EEFF),
-                              const Color(0xFF232C4E),
-                            ),
-                            title: _tr(
-                              'Arah bahasa bawaan',
-                              'Default language direction',
-                            ),
-                            subtitle: _settings.languageDirectionLabel,
-                            trailingBadge: _settings.defaultEnglishToIndonesian
-                                ? 'EN → ID'
-                                : 'ID → EN',
-                            onTap: _openLanguageSheet,
-                          ),
-                          _switchTile(
-                            icon: Icons.document_scanner_outlined,
-                            iconColor: purple,
-                            iconBg: _badgeBg(
-                              const Color(0xFFF0E8FF),
-                              const Color(0xFF2F234E),
-                            ),
-                            title: _tr(
-                              'Simpan riwayat scan',
-                              'Save scan history',
-                            ),
-                            subtitle: _tr(
-                              'Catat hasil teks yang dipindai untuk dipelajari lagi',
-                              'Save scanned text results for later study',
-                            ),
-                            value: _settings.autoSaveScanHistory,
-                            onChanged: (val) => _updateSetting(
-                              (s) => s.copyWith(autoSaveScanHistory: val),
-                            ),
-                          ),
-                        ]),
-
-                        const SizedBox(height: 22),
-
-                        // ==============================
-                        // TAMPILAN & BAHASA APLIKASI
-                        // ==============================
-                        _sectionLabel(
-                          _tr('Tampilan & Bahasa Aplikasi', 'Appearance & App Language'),
-                        ),
-                        _settingsCard([
-                          _navigationTile(
-                            icon: _isDark
-                                ? Icons.dark_mode_rounded
-                                : Icons.light_mode_rounded,
-                            iconColor: purple,
-                            iconBg: _badgeBg(
-                              const Color(0xFFF0E8FF),
-                              const Color(0xFF2F234E),
-                            ),
-                            title: _tr('Tema aplikasi', 'App theme'),
-                            subtitle: _tr(
-                              'Pilih mode terang atau mode gelap',
-                              'Choose light mode or dark mode',
-                            ),
-                            trailingBadge: _themeLabel(_settings.themePreference),
-                            onTap: _openThemeSheet,
-                          ),
-                          _navigationTile(
-                            icon: Icons.language_rounded,
-                            iconColor: cyan,
-                            iconBg: _badgeBg(
-                              const Color(0xFFDFF5F7),
-                              const Color(0xFF153740),
-                            ),
-                            title: _tr('Bahasa aplikasi', 'App language'),
-                            subtitle: _tr(
-                              'Pilih bahasa menu dan petunjuk LastSeen',
-                              'Choose menu and instruction language',
-                            ),
-                            trailingBadge:
-                                _isEn ? 'English' : 'Indonesia',
-                            onTap: _openAppLanguageSheet,
-                          ),
-                          _switchTile(
-                            icon: Icons.vibration_rounded,
-                            iconColor: _muted,
-                            iconBg: _badgeBg(
-                              const Color(0xFFF0F2FA),
-                              const Color(0xFF252D46),
-                            ),
-                            title: _tr('Getaran umpan balik', 'Haptic feedback'),
-                            subtitle: _tr(
-                              'Sentuhan halus saat mengganti opsi dan latihan',
-                              'Subtle feedback when toggling options and reviewing',
-                            ),
-                            value: _settings.hapticFeedback,
-                            onChanged: (val) => _updateSetting(
-                              (s) => s.copyWith(hapticFeedback: val),
-                            ),
-                          ),
-                        ]),
-
-                        const SizedBox(height: 22),
-
-                        // ==============================
-                        // BELAJAR, PENGINGAT & SUARA
-                        // ==============================
-                        _sectionLabel(
-                          _tr('Belajar, Pengingat & Suara', 'Study, Reminder & Audio'),
-                        ),
-                        _settingsCard([
-                          _navigationTile(
-                            icon: Icons.notifications_active_outlined,
-                            iconColor: orange,
-                            iconBg: _badgeBg(
-                              const Color(0xFFFFEFD6),
-                              const Color(0xFF3A2B15),
-                            ),
-                            title: _tr('Pengingat belajar', 'Study reminder'),
-                            subtitle: _reminderSummary(),
-                            trailingBadge: _settings.studyReminderEnabled
-                                ? _settings.formattedReminderTime
-                                : _tr('Mati', 'Off'),
-                            trailingBadgeColor:
-                                _settings.studyReminderEnabled ? orange : _muted,
-                            trailingBadgeBg: _settings.studyReminderEnabled
-                                ? _badgeBg(
-                                    const Color(0xFFFFEFD6),
-                                    const Color(0xFF3A2B15),
-                                  )
-                                : _pillBg,
-                            onTap: _openReminderSheet,
-                          ),
-                          _navigationTile(
-                            icon: Icons.flag_rounded,
-                            iconColor: primary,
-                            iconBg: _badgeBg(
-                              const Color(0xFFE9EEFF),
-                              const Color(0xFF232C4E),
-                            ),
-                            title: _tr(
-                              'Target belajar harian',
-                              'Daily study goal',
-                            ),
-                            subtitle: goal == null
-                                ? _tr(
-                                    'Pilih jumlah kata yang ingin dipelajari',
-                                    'Choose how many words to study daily',
-                                  )
-                                : _tr(
-                                    'Saat ini $goal kosakata per hari',
-                                    'Currently $goal words per day',
-                                  ),
-                            trailingBadge: goal == null
-                                ? _tr('Atur', 'Set')
-                                : _tr('$goal kata', '$goal words'),
-                            onTap: _openDailyGoalSheet,
-                          ),
-                          _navigationTile(
-                            icon: Icons.record_voice_over_rounded,
-                            iconColor: purple,
-                            iconBg: _badgeBg(
-                              const Color(0xFFF0E8FF),
-                              const Color(0xFF2F234E),
-                            ),
-                            title: _tr(
-                              'Kecepatan pelafalan suara',
-                              'TTS speech speed',
-                            ),
-                            subtitle: _tr(
-                              'Sesuaikan tempo Text-to-Speech saat mendengar kata',
-                              'Adjust Text-to-Speech tempo for vocabulary audio',
-                            ),
-                            trailingBadge: _settings.speechRateLabel,
-                            onTap: _openSpeechRateSheet,
-                          ),
-                          _switchTile(
-                            icon: Icons.volume_up_rounded,
-                            iconColor: cyan,
-                            iconBg: _badgeBg(
-                              const Color(0xFFDFF5F7),
-                              const Color(0xFF153740),
-                            ),
-                            title: _tr(
-                              'Putar pelafalan otomatis',
-                              'Auto-play pronunciation',
-                            ),
-                            subtitle: _tr(
-                              'Bacakan kata secara otomatis saat membuka flashcard',
-                              'Automatically speak words when opening flashcards',
-                            ),
-                            value: _settings.autoPlayAudio,
-                            onChanged: (val) => _updateSetting(
-                              (s) => s.copyWith(autoPlayAudio: val),
-                            ),
-                          ),
-                        ]),
-
-                        const SizedBox(height: 22),
-
-                        // ==============================
-                        // DATA & PENYIMPANAN
-                        // ==============================
-                        _sectionLabel(
-                          _tr('Data & Penyimpanan', 'Data & Storage'),
-                        ),
-                        _settingsCard([
-                          _navigationTile(
-                            icon: Icons.pie_chart_outline_rounded,
-                            iconColor: cyan,
-                            iconBg: _badgeBg(
-                              const Color(0xFFDFF5F7),
-                              const Color(0xFF153740),
-                            ),
-                            title: _tr(
-                              'Ringkasan penyimpanan lokal',
-                              'Local storage summary',
-                            ),
-                            subtitle: _tr(
-                              '${_snapshot.savedCount + _libraryCount} kata • ${_settings.downloadedPackSizeMb} MB paket offline',
-                              '${_snapshot.savedCount + _libraryCount} words • ${_settings.downloadedPackSizeMb} MB offline packs',
-                            ),
-                            onTap: _openStorageSummarySheet,
-                          ),
-                          _navigationTile(
-                            icon: Icons.tune_rounded,
-                            iconColor: primary,
-                            iconBg: _badgeBg(
-                              const Color(0xFFE9EEFF),
-                              const Color(0xFF232C4E),
-                            ),
-                            title: _tr(
-                              'Reset pengaturan bawaan',
-                              'Restore default settings',
-                            ),
-                            subtitle: _tr(
-                              'Kembalikan tema, bahasa, dan preferensi ke awal',
-                              'Reset theme, language, and preferences to default',
-                            ),
-                            onTap: _resetSettings,
-                          ),
-                          _navigationTile(
-                            icon: Icons.restart_alt_rounded,
-                            iconColor: orange,
-                            iconBg: _badgeBg(
-                              const Color(0xFFFFEFD6),
-                              const Color(0xFF3A2B15),
-                            ),
-                            title: _tr(
-                              'Reset progres & streak',
-                              'Reset progress & streak',
-                            ),
-                            subtitle: _tr(
-                              'Mulai ulang hitungan harian tanpa menghapus kosakata',
-                              'Restart daily counts without deleting vocabulary',
-                            ),
-                            onTap: _resetProgress,
-                          ),
-                          _navigationTile(
-                            icon: Icons.delete_outline_rounded,
-                            iconColor: red,
-                            iconBg: _badgeBg(
-                              const Color(0xFFFFECEF),
-                              const Color(0xFF3D1E28),
-                            ),
-                            title: _tr(
-                              'Hapus semua kosakata',
-                              'Delete all vocabulary',
-                            ),
-                            subtitle: _tr(
-                              'Bersihkan seluruh daftar kosakata tersimpan',
-                              'Clear all saved vocabulary entries',
-                            ),
-                            isDestructive: true,
-                            onTap: _clearAllVocabulary,
-                          ),
-                        ]),
-
-                        const SizedBox(height: 22),
-
-                        // ==============================
-                        // TENTANG LASTSEEN
-                        // ==============================
-                        _sectionLabel(_tr('Tentang LastSeen', 'About LastSeen')),
-                        _settingsCard([
-                          _navigationTile(
-                            icon: Icons.help_outline_rounded,
-                            iconColor: purple,
-                            iconBg: _badgeBg(
-                              const Color(0xFFF0E8FF),
-                              const Color(0xFF2F234E),
-                            ),
-                            title: _tr(
-                              'Panduan singkat fitur',
-                              'Quick feature guide',
-                            ),
-                            subtitle: _tr(
-                              'Pelajari alur Scan, Translate, dan Smart Learning',
-                              'Learn Scan, Translate, and Smart Learning flow',
-                            ),
-                            onTap: _openGuideSheet,
-                          ),
-                          _navigationTile(
-                            icon: Icons.shield_outlined,
-                            iconColor: green,
-                            iconBg: _badgeBg(
-                              const Color(0xFFDDF7EB),
-                              const Color(0xFF15382C),
-                            ),
-                            title: _tr(
-                              'Privasi & mode offline',
-                              'Privacy & offline mode',
-                            ),
-                            subtitle: _tr(
-                              'Informasi pemrosesan kamera dan penyimpanan lokal',
-                              'Camera processing and local storage details',
-                            ),
-                            onTap: _openPrivacySheet,
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: _badgeBg(
-                                      const Color(0xFFF0F2FA),
-                                      const Color(0xFF252D46),
-                                    ),
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: Icon(
-                                    Icons.info_outline_rounded,
-                                    color: _muted,
-                                    size: 22,
-                                  ),
+                            _settingsCard([
+                              _navigationTile(
+                                icon: Icons.cloud_download_outlined,
+                                iconColor: green,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFDDF7EB),
+                                  const Color(0xFF15382C),
                                 ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _tr('Versi aplikasi', 'App version'),
+                                title: _tr(
+                                  'Paket bahasa offline',
+                                  'Offline language packs',
+                                ),
+                                subtitle: _tr(
+                                  'Model bahasa belum tersedia',
+                                  'Language models not available yet',
+                                ),
+                                trailingBadge: _tr(
+                                  '${_settings.downloadedPackCount} bahasa',
+                                  '${_settings.downloadedPackCount} packs',
+                                ),
+                                trailingBadgeColor: green,
+                                trailingBadgeBg: _badgeBg(
+                                  const Color(0xFFDDF7EB),
+                                  const Color(0xFF15382C),
+                                ),
+                                onTap: _openOfflinePacksSheet,
+                              ),
+                              _navigationTile(
+                                icon: Icons.translate_rounded,
+                                iconColor: primary,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFE9EEFF),
+                                  const Color(0xFF232C4E),
+                                ),
+                                title: _tr(
+                                  'Arah bahasa bawaan',
+                                  'Default language direction',
+                                ),
+                                subtitle: _settings.languageDirectionLabel,
+                                trailingBadge:
+                                    _settings.defaultEnglishToIndonesian
+                                        ? 'EN → ID'
+                                        : 'ID → EN',
+                                onTap: _openLanguageSheet,
+                              ),
+                              _switchTile(
+                                icon: Icons.document_scanner_outlined,
+                                iconColor: purple,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFF0E8FF),
+                                  const Color(0xFF2F234E),
+                                ),
+                                title: _tr(
+                                  'Simpan riwayat scan',
+                                  'Save scan history',
+                                ),
+                                subtitle: _tr(
+                                  'Preferensi tersimpan • Integrasi riwayat belum aktif',
+                                  'Preference saved • History integration pending',
+                                ),
+                                value: _settings.autoSaveScanHistory,
+                                onChanged: (val) => _updateSetting(
+                                  (s) => s.copyWith(autoSaveScanHistory: val),
+                                ),
+                              ),
+                            ]),
+
+                            const SizedBox(height: 22),
+
+                            // ==============================
+                            // TAMPILAN & BAHASA APLIKASI
+                            // ==============================
+                            _sectionLabel(
+                              _tr('Tampilan & Bahasa Aplikasi',
+                                  'Appearance & App Language'),
+                            ),
+                            _settingsCard([
+                              _navigationTile(
+                                icon: _isDark
+                                    ? Icons.dark_mode_rounded
+                                    : Icons.light_mode_rounded,
+                                iconColor: purple,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFF0E8FF),
+                                  const Color(0xFF2F234E),
+                                ),
+                                title: _tr('Tema aplikasi', 'App theme'),
+                                subtitle: _tr(
+                                  'Pilih mode terang atau mode gelap',
+                                  'Choose light mode or dark mode',
+                                ),
+                                trailingBadge:
+                                    _themeLabel(_settings.themePreference),
+                                onTap: _openThemeSheet,
+                              ),
+                              _navigationTile(
+                                icon: Icons.language_rounded,
+                                iconColor: cyan,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFDFF5F7),
+                                  const Color(0xFF153740),
+                                ),
+                                title: _tr('Bahasa aplikasi', 'App language'),
+                                subtitle: _tr(
+                                  'Pilih bahasa menu dan petunjuk LastSeen',
+                                  'Choose menu and instruction language',
+                                ),
+                                trailingBadge: _isEn ? 'English' : 'Indonesia',
+                                onTap: _openAppLanguageSheet,
+                              ),
+                              _switchTile(
+                                icon: Icons.vibration_rounded,
+                                iconColor: _muted,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFF0F2FA),
+                                  const Color(0xFF252D46),
+                                ),
+                                title: _tr(
+                                    'Getaran umpan balik', 'Haptic feedback'),
+                                subtitle: _tr(
+                                  'Sentuhan halus saat mengganti opsi dan latihan',
+                                  'Subtle feedback when toggling options and reviewing',
+                                ),
+                                value: _settings.hapticFeedback,
+                                onChanged: (val) => _updateSetting(
+                                  (s) => s.copyWith(hapticFeedback: val),
+                                ),
+                              ),
+                            ]),
+
+                            const SizedBox(height: 22),
+
+                            // ==============================
+                            // BELAJAR, PENGINGAT & SUARA
+                            // ==============================
+                            _sectionLabel(
+                              _tr('Belajar, Pengingat & Suara',
+                                  'Study, Reminder & Audio'),
+                            ),
+                            _settingsCard([
+                              _navigationTile(
+                                icon: Icons.notifications_active_outlined,
+                                iconColor: orange,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFFFEFD6),
+                                  const Color(0xFF3A2B15),
+                                ),
+                                title:
+                                    _tr('Pengingat belajar', 'Study reminder'),
+                                subtitle: _reminderSummary(),
+                                trailingBadge: _settings.studyReminderEnabled
+                                    ? _settings.formattedReminderTime
+                                    : _tr('Mati', 'Off'),
+                                trailingBadgeColor:
+                                    _settings.studyReminderEnabled
+                                        ? orange
+                                        : _muted,
+                                trailingBadgeBg: _settings.studyReminderEnabled
+                                    ? _badgeBg(
+                                        const Color(0xFFFFEFD6),
+                                        const Color(0xFF3A2B15),
+                                      )
+                                    : _pillBg,
+                                onTap: _openReminderSheet,
+                              ),
+                              _navigationTile(
+                                icon: Icons.flag_rounded,
+                                iconColor: primary,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFE9EEFF),
+                                  const Color(0xFF232C4E),
+                                ),
+                                title: _tr(
+                                  'Target belajar harian',
+                                  'Daily study goal',
+                                ),
+                                subtitle: goal == null
+                                    ? _tr(
+                                        'Pilih jumlah kata yang ingin dipelajari',
+                                        'Choose how many words to study daily',
+                                      )
+                                    : _tr(
+                                        'Saat ini $goal kosakata per hari',
+                                        'Currently $goal words per day',
+                                      ),
+                                trailingBadge: goal == null
+                                    ? _tr('Atur', 'Set')
+                                    : _tr('$goal kata', '$goal words'),
+                                onTap: _openDailyGoalSheet,
+                              ),
+                              _navigationTile(
+                                icon: Icons.record_voice_over_rounded,
+                                iconColor: purple,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFF0E8FF),
+                                  const Color(0xFF2F234E),
+                                ),
+                                title: _tr(
+                                  'Kecepatan pelafalan suara',
+                                  'TTS speech speed',
+                                ),
+                                subtitle: _tr(
+                                  'Sesuaikan tempo Text-to-Speech saat mendengar kata',
+                                  'Adjust Text-to-Speech tempo for vocabulary audio',
+                                ),
+                                trailingBadge: _settings.speechRateLabel,
+                                onTap: _openSpeechRateSheet,
+                              ),
+                              _switchTile(
+                                icon: Icons.volume_up_rounded,
+                                iconColor: cyan,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFDFF5F7),
+                                  const Color(0xFF153740),
+                                ),
+                                title: _tr(
+                                  'Putar pelafalan otomatis',
+                                  'Auto-play pronunciation',
+                                ),
+                                subtitle: _tr(
+                                  'Preferensi tersimpan • Audio otomatis belum terhubung',
+                                  'Preference saved • Auto-play integration pending',
+                                ),
+                                value: _settings.autoPlayAudio,
+                                onChanged: (val) => _updateSetting(
+                                  (s) => s.copyWith(autoPlayAudio: val),
+                                ),
+                              ),
+                            ]),
+
+                            const SizedBox(height: 22),
+
+                            // ==============================
+                            // DATA & PENYIMPANAN
+                            // ==============================
+                            _sectionLabel(
+                              _tr('Data & Penyimpanan', 'Data & Storage'),
+                            ),
+                            _settingsCard([
+                              _navigationTile(
+                                icon: Icons.pie_chart_outline_rounded,
+                                iconColor: cyan,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFDFF5F7),
+                                  const Color(0xFF153740),
+                                ),
+                                title: _tr(
+                                  'Ringkasan penyimpanan lokal',
+                                  'Local storage summary',
+                                ),
+                                subtitle: _tr(
+                                  'Learn: ${_snapshot.savedCount} kata • Library: $_libraryCount kata',
+                                  'Learn: ${_snapshot.savedCount} words • Library: $_libraryCount words',
+                                ),
+                                onTap: _openStorageSummarySheet,
+                              ),
+                              _navigationTile(
+                                icon: Icons.tune_rounded,
+                                iconColor: primary,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFE9EEFF),
+                                  const Color(0xFF232C4E),
+                                ),
+                                title: _tr(
+                                  'Reset pengaturan bawaan',
+                                  'Restore default settings',
+                                ),
+                                subtitle: _tr(
+                                  'Kembalikan tema, bahasa, dan preferensi ke awal',
+                                  'Reset theme, language, and preferences to default',
+                                ),
+                                onTap: _resetSettings,
+                              ),
+                              _navigationTile(
+                                icon: Icons.restart_alt_rounded,
+                                iconColor: orange,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFFFEFD6),
+                                  const Color(0xFF3A2B15),
+                                ),
+                                title: _tr(
+                                  'Reset progres & streak',
+                                  'Reset progress & streak',
+                                ),
+                                subtitle: _tr(
+                                  'Mulai ulang hitungan harian tanpa menghapus kosakata',
+                                  'Restart daily counts without deleting vocabulary',
+                                ),
+                                onTap: _resetProgress,
+                              ),
+                              _navigationTile(
+                                icon: Icons.delete_outline_rounded,
+                                iconColor: red,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFFFECEF),
+                                  const Color(0xFF3D1E28),
+                                ),
+                                title: _tr(
+                                  'Hapus semua kosakata',
+                                  'Delete all vocabulary',
+                                ),
+                                subtitle: _tr(
+                                  'Bersihkan seluruh daftar kosakata tersimpan',
+                                  'Clear all saved vocabulary entries',
+                                ),
+                                isDestructive: true,
+                                onTap: _clearAllVocabulary,
+                              ),
+                            ]),
+
+                            const SizedBox(height: 22),
+
+                            // ==============================
+                            // TENTANG LASTSEEN
+                            // ==============================
+                            _sectionLabel(
+                                _tr('Tentang LastSeen', 'About LastSeen')),
+                            _settingsCard([
+                              _navigationTile(
+                                icon: Icons.help_outline_rounded,
+                                iconColor: purple,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFF0E8FF),
+                                  const Color(0xFF2F234E),
+                                ),
+                                title: _tr(
+                                  'Panduan singkat fitur',
+                                  'Quick feature guide',
+                                ),
+                                subtitle: _tr(
+                                  'Pelajari alur Scan, Translate, dan Smart Learning',
+                                  'Learn Scan, Translate, and Smart Learning flow',
+                                ),
+                                onTap: _openGuideSheet,
+                              ),
+                              _navigationTile(
+                                icon: Icons.shield_outlined,
+                                iconColor: green,
+                                iconBg: _badgeBg(
+                                  const Color(0xFFDDF7EB),
+                                  const Color(0xFF15382C),
+                                ),
+                                title: _tr(
+                                  'Privasi & mode offline',
+                                  'Privacy & offline mode',
+                                ),
+                                subtitle: _tr(
+                                  'Informasi pemrosesan kamera dan penyimpanan lokal',
+                                  'Camera processing and local storage details',
+                                ),
+                                onTap: _openPrivacySheet,
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        color: _badgeBg(
+                                          const Color(0xFFF0F2FA),
+                                          const Color(0xFF252D46),
+                                        ),
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Icon(
+                                        Icons.info_outline_rounded,
+                                        color: _muted,
+                                        size: 22,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _tr('Versi aplikasi',
+                                                'App version'),
+                                            style: TextStyle(
+                                              color: _ink,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'LastSeen • Scan • Translate • Learn',
+                                            style: TextStyle(
+                                              color: _muted,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _pillBg,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Text(
+                                        'v1.0.0',
                                         style: TextStyle(
                                           color: _ink,
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
                                         ),
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'LastSeen • Scan • Translate • Learn',
-                                        style: TextStyle(
-                                          color: _muted,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: _pillBg,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Text(
-                                    'v1.0.0',
-                                    style: TextStyle(
-                                      color: _ink,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                          ),
-                        ]),
-                      ],
-                    ),
+                              ),
+                            ]),
+                          ],
+                        ),
             ),
             if (!embedded)
               BottomNav(
