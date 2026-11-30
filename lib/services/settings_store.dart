@@ -21,6 +21,10 @@ enum AppThemePreference {
   dark,
 }
 
+// ==============================================
+// OFFLINE LANGUAGE PACK
+// ==============================================
+
 class OfflineLanguagePack {
   final String code;
   final String nameId;
@@ -41,7 +45,9 @@ class OfflineLanguagePack {
   String displayName(String appLanguage) =>
       appLanguage == 'en' ? nameEn : nameId;
 
-  OfflineLanguagePack copyWith({bool? downloaded}) {
+  OfflineLanguagePack copyWith({
+    bool? downloaded,
+  }) {
     return OfflineLanguagePack(
       code: code,
       nameId: nameId,
@@ -53,32 +59,57 @@ class OfflineLanguagePack {
   }
 }
 
+// ==============================================
+// APP SETTINGS MODEL
+// ==============================================
+
 class AppSettings {
-  // Profil pengguna
+  // ==========================================
+  // PROFIL PENGGUNA
+  // ==========================================
+
   final String userName;
   final String userHandle;
   final int avatarIndex;
 
-  // Tampilan & bahasa
+  // ==========================================
+  // TAMPILAN & BAHASA
+  // ==========================================
+
   final AppThemePreference themePreference;
   final String appLanguage; // 'id' atau 'en'
   final bool defaultEnglishToIndonesian;
 
-  // Suara & scan
+  // ==========================================
+  // SUARA & SCAN
+  // ==========================================
+
   final double ttsSpeechRate;
   final bool autoPlayAudio;
   final bool autoSaveScanHistory;
   final bool hapticFeedback;
 
-  // Pengingat belajar
+  // ==========================================
+  // PENGINGAT BELAJAR
+  // ==========================================
+
   final bool studyReminderEnabled;
   final int reminderHour;
   final int reminderMinute;
-  final List<int> reminderDays; // 1 = Senin .. 7 = Minggu
 
-  // Paket bahasa offline (hanya Indonesia & Inggris)
+  // 1 = Senin sampai 7 = Minggu
+  final List<int> reminderDays;
+
+  // ==========================================
+  // PAKET BAHASA OFFLINE
+  // ==========================================
+
   final List<String> downloadedLanguageCodes;
   final bool downloadOverWifiOnly;
+
+  // ==========================================
+  // DEFAULT SETTINGS
+  // ==========================================
 
   const AppSettings({
     this.userName = 'Pelajar LastSeen',
@@ -95,9 +126,22 @@ class AppSettings {
     this.reminderHour = 20,
     this.reminderMinute = 0,
     this.reminderDays = const [1, 2, 3, 4, 5, 6, 7],
-    this.downloadedLanguageCodes = const ['id', 'en'],
+
+    // Tidak ada paket yang dianggap terunduh
+    // sebelum model bahasa asli tersedia.
+    this.downloadedLanguageCodes = const [],
     this.downloadOverWifiOnly = true,
   });
+
+  // ==========================================
+  // KATALOG BAHASA OFFLINE
+  //
+  // sizeMb: 0 merupakan penanda sementara
+  // bahwa ukuran model belum diketahui.
+  //
+  // Ukuran sebenarnya ditentukan setelah
+  // model penerjemahan tersedia.
+  // ==========================================
 
   static const List<OfflineLanguagePack> catalog = [
     OfflineLanguagePack(
@@ -105,59 +149,108 @@ class AppSettings {
       nameId: 'Bahasa Indonesia',
       nameEn: 'Indonesian',
       nativeName: 'Bahasa Indonesia',
-      sizeMb: 28,
+      sizeMb: 0,
     ),
     OfflineLanguagePack(
       code: 'en',
       nameId: 'Bahasa Inggris',
       nameEn: 'English',
       nativeName: 'English',
-      sizeMb: 30,
+      sizeMb: 0,
     ),
   ];
+
+  // ==========================================
+  // MATERIAL THEME
+  // ==========================================
 
   ThemeMode get materialThemeMode {
     switch (themePreference) {
       case AppThemePreference.light:
         return ThemeMode.light;
+
       case AppThemePreference.dark:
         return ThemeMode.dark;
     }
   }
 
-  String get languageDirectionLabel =>
-      defaultEnglishToIndonesian ? 'English → Indonesia' : 'Indonesia → English';
+  // ==========================================
+  // ARAH BAHASA TERJEMAHAN
+  // ==========================================
+
+  String get languageDirectionLabel => defaultEnglishToIndonesian
+      ? 'English → Indonesia'
+      : 'Indonesia → English';
+
+  // ==========================================
+  // LABEL KECEPATAN PELAFALAN
+  // ==========================================
 
   String get speechRateLabel {
     if (ttsSpeechRate <= 0.38) {
       return appLanguage == 'en' ? 'Slow' : 'Lambat';
     }
+
     if (ttsSpeechRate >= 0.54) {
       return appLanguage == 'en' ? 'Fast' : 'Cepat';
     }
+
     return 'Normal';
   }
 
+  // ==========================================
+  // FORMAT WAKTU PENGINGAT
+  // ==========================================
+
   String get formattedReminderTime {
     final hh = reminderHour.toString().padLeft(2, '0');
+
     final mm = reminderMinute.toString().padLeft(2, '0');
+
     return '$hh:$mm';
   }
 
+  // ==========================================
+  // DAFTAR PAKET BAHASA
+  // ==========================================
+
   List<OfflineLanguagePack> get offlinePacks {
     final downloadedSet = downloadedLanguageCodes.toSet();
+
     return catalog
         .map(
-          (pack) => pack.copyWith(downloaded: downloadedSet.contains(pack.code)),
+          (pack) => pack.copyWith(
+            downloaded: downloadedSet.contains(
+              pack.code,
+            ),
+          ),
         )
         .toList(growable: false);
   }
 
-  int get downloadedPackCount => offlinePacks.where((p) => p.downloaded).length;
+  // ==========================================
+  // JUMLAH PAKET TERUNDUH
+  // ==========================================
 
-  int get downloadedPackSizeMb => offlinePacks
-      .where((p) => p.downloaded)
-      .fold<int>(0, (sum, p) => sum + p.sizeMb);
+  int get downloadedPackCount =>
+      offlinePacks.where((pack) => pack.downloaded).length;
+
+  // ==========================================
+  // TOTAL UKURAN PAKET
+  // ==========================================
+
+  int get downloadedPackSizeMb =>
+      offlinePacks.where((pack) => pack.downloaded).fold<int>(
+            0,
+            (sum, pack) => sum + pack.sizeMb,
+          );
+
+  // ==========================================
+  // COPY SETTINGS
+  //
+  // Mengubah pengaturan tertentu tanpa
+  // menghilangkan pengaturan lainnya.
+  // ==========================================
 
   AppSettings copyWith({
     String? userName,
@@ -199,6 +292,10 @@ class AppSettings {
     );
   }
 
+  // ==========================================
+  // CONVERT SETTINGS TO JSON
+  // ==========================================
+
   Map<String, dynamic> toJson() {
     return {
       'userName': userName,
@@ -220,20 +317,49 @@ class AppSettings {
     };
   }
 
-  factory AppSettings.fromJson(Map<String, dynamic> json) {
+  // ==========================================
+  // CONVERT JSON TO SETTINGS
+  // ==========================================
+
+  factory AppSettings.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    // ========================================
+    // KECEPATAN PELAFALAN
+    // ========================================
+
     final rawRate = json['ttsSpeechRate'];
+
     final parsedRate = rawRate is num ? rawRate.toDouble() : 0.45;
 
+    // ========================================
+    // TEMA APLIKASI
+    // ========================================
+
     final rawTheme = json['themePreference']?.toString();
+
     final theme = AppThemePreference.values.firstWhere(
       (item) => item.name == rawTheme,
       orElse: () => AppThemePreference.light,
     );
 
+    // ========================================
+    // BAHASA APLIKASI
+    // ========================================
+
     final rawLang = json['appLanguage']?.toString();
+
     final appLang = (rawLang == 'en' || rawLang == 'id') ? rawLang! : 'id';
 
+    // ========================================
+    // HARI PENGINGAT BELAJAR
+    //
+    // Menggunakan list yang dapat diubah
+    // agar fungsi sort() tidak error.
+    // ========================================
+
     final rawDays = json['reminderDays'];
+
     final days = rawDays is List
         ? rawDays
             .whereType<num>()
@@ -241,25 +367,42 @@ class AppSettings {
             .where((d) => d >= 1 && d <= 7)
             .toSet()
             .toList()
-        : const [1, 2, 3, 4, 5, 6, 7];
+        : <int>[1, 2, 3, 4, 5, 6, 7];
+
     days.sort();
 
-    final rawCodes = json['downloadedLanguageCodes'];
-    final validCodes = catalog.map((p) => p.code).toSet();
-    final downloaded = rawCodes is List
-        ? rawCodes
-            .map((e) => e.toString().trim())
-            .where(validCodes.contains)
-            .toSet()
-            .toList()
-        : const ['id', 'en'];
+    // ========================================
+    // PAKET BAHASA OFFLINE
+    //
+    // Abaikan status unduhan simulasi
+    // yang sebelumnya tersimpan.
+    //
+    // Belum ada model bahasa asli.
+    // ========================================
+
+    final downloaded = <String>[];
+
+    // ========================================
+    // WAKTU PENGINGAT
+    // ========================================
 
     final hour = (json['reminderHour'] as num?)?.toInt() ?? 20;
+
     final minute = (json['reminderMinute'] as num?)?.toInt() ?? 0;
 
+    // ========================================
+    // PROFIL PENGGUNA
+    // ========================================
+
     final rawName = json['userName']?.toString().trim() ?? '';
+
     final rawHandle = json['userHandle']?.toString().trim() ?? '';
+
     final rawAvatar = (json['avatarIndex'] as num?)?.toInt() ?? 0;
+
+    // ========================================
+    // RETURN SETTINGS
+    // ========================================
 
     return AppSettings(
       userName: rawName.isEmpty ? 'Pelajar LastSeen' : rawName,
@@ -283,91 +426,196 @@ class AppSettings {
   }
 }
 
+// ==============================================
+// SETTINGS STORE SERVICE
+// ==============================================
+
 class SettingsStore {
   SettingsStore._();
 
+  // ==========================================
+  // LOCAL STORAGE
+  // ==========================================
+
   static final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
+
+  // Storage key lama tetap dipertahankan
+  // agar pengaturan pengguna tidak hilang.
 
   static const String _settingsKey = 'lastseen_app_settings_v1';
 
-  static final ValueNotifier<AppSettings> notifier =
-      ValueNotifier<AppSettings>(const AppSettings());
+  // ==========================================
+  // SETTINGS NOTIFIER
+  //
+  // Memberitahukan perubahan pengaturan
+  // kepada halaman yang mendengarkannya.
+  // ==========================================
+
+  static final ValueNotifier<AppSettings> notifier = ValueNotifier<AppSettings>(
+    const AppSettings(),
+  );
+
+  // ==========================================
+  // OPERATION QUEUE
+  //
+  // Menjalankan operasi penyimpanan secara
+  // berurutan untuk mengurangi konflik data.
+  // ==========================================
 
   static Future<void> _operationQueue = Future<void>.value();
 
-  static Future<T> _runExclusive<T>(Future<T> Function() operation) {
+  static Future<T> _runExclusive<T>(
+    Future<T> Function() operation,
+  ) {
     final completer = Completer<T>();
 
     _operationQueue = _operationQueue.then((_) async {
       try {
         final result = await operation();
+
         completer.complete(result);
       } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
+        completer.completeError(
+          error,
+          stackTrace,
+        );
       }
     });
 
     return completer.future;
   }
 
+  // ==========================================
+  // LOAD SETTINGS
+  // ==========================================
+
   static Future<AppSettings> load() {
     return _runExclusive<AppSettings>(() async {
       final raw = await _prefs.getString(_settingsKey);
 
+      // Pengguna baru atau pengaturan
+      // belum pernah disimpan.
+
       if (raw == null || raw.trim().isEmpty) {
         const defaults = AppSettings();
+
         notifier.value = defaults;
+
         return defaults;
       }
 
+      // Membaca pengaturan yang tersimpan.
+
       final decoded = jsonDecode(raw);
+
       if (decoded is! Map) {
-        throw const FormatException('Format pengaturan tidak valid.');
+        throw const FormatException(
+          'Format pengaturan tidak valid.',
+        );
       }
 
       final settings = AppSettings.fromJson(
         Map<String, dynamic>.from(decoded),
       );
+
       notifier.value = settings;
+
       return settings;
     });
   }
 
-  static Future<AppSettings> save(AppSettings settings) {
+  // ==========================================
+  // SAVE SETTINGS
+  // ==========================================
+
+  static Future<AppSettings> save(
+    AppSettings settings,
+  ) {
     return _runExclusive<AppSettings>(() async {
-      final encoded = jsonEncode(settings.toJson());
-      await _prefs.setString(_settingsKey, encoded);
+      final encoded = jsonEncode(
+        settings.toJson(),
+      );
+
+      await _prefs.setString(
+        _settingsKey,
+        encoded,
+      );
+
       notifier.value = settings;
+
       return settings;
     });
   }
+
+  // ==========================================
+  // UPDATE SETTINGS
+  //
+  // Membaca data lama sebelum melakukan
+  // perubahan terhadap pengaturan tertentu.
+  //
+  // Jika data lama tidak valid, penyimpanan
+  // dibatalkan agar data pengguna tidak
+  // langsung tertimpa.
+  // ==========================================
 
   static Future<AppSettings> update(
     AppSettings Function(AppSettings current) transform,
   ) {
     return _runExclusive<AppSettings>(() async {
       final raw = await _prefs.getString(_settingsKey);
-      var current = notifier.value;
 
-      if (raw != null && raw.trim().isEmpty == false) {
-        try {
-          final decoded = jsonDecode(raw);
-          if (decoded is Map) {
-            current = AppSettings.fromJson(Map<String, dynamic>.from(decoded));
-          }
-        } catch (_) {
-          // Gunakan state terakhir jika JSON lama tidak terbaca.
+      AppSettings current = notifier.value;
+
+      // Membaca data pengaturan terbaru
+      // yang tersimpan pada perangkat.
+
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+
+        if (decoded is! Map) {
+          throw const FormatException(
+            'Format pengaturan tidak valid.',
+          );
         }
+
+        current = AppSettings.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
       }
 
+      // Menerapkan perubahan yang diminta.
+
       final updated = transform(current);
-      await _prefs.setString(_settingsKey, jsonEncode(updated.toJson()));
+
+      // Menyimpan hasil perubahan.
+
+      await _prefs.setString(
+        _settingsKey,
+        jsonEncode(updated.toJson()),
+      );
+
+      // Memperbarui halaman yang menggunakan
+      // pengaturan aplikasi.
+
       notifier.value = updated;
+
       return updated;
     });
   }
 
+  // ==========================================
+  // RESET SETTINGS
+  //
+  // Mengembalikan pengaturan aplikasi
+  // ke nilai awal.
+  //
+  // Tidak menghapus kosakata atau progres
+  // yang tersimpan pada LearningStore.
+  // ==========================================
+
   static Future<AppSettings> reset() {
-    return save(const AppSettings());
+    return save(
+      const AppSettings(),
+    );
   }
 }
