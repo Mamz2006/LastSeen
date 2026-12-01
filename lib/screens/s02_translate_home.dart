@@ -1,15 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/services.dart';
 
 import '../nav.dart';
+import '../services/settings_store.dart';
+import '../services/learning_store.dart';
 import '../widgets/app_widgets.dart';
 import 's06_import_document.dart';
 import 's09_quiz_setup.dart';
 
+typedef TranslateText = Future<String> Function(
+  String text,
+  String sourceCode,
+  String targetCode,
+);
+
 class S02TranslateHome extends StatefulWidget {
+  // Hubungkan fungsi model asli melalui parameter ini.
+  final TranslateText? translator;
   const S02TranslateHome({
     super.key,
     this.initialText,
+    this.translator,
   });
 
   final String? initialText;
@@ -18,7 +32,8 @@ class S02TranslateHome extends StatefulWidget {
   State<S02TranslateHome> createState() => _S02TranslateHomeState();
 }
 
-class _S02TranslateHomeState extends State<S02TranslateHome> {
+class _S02TranslateHomeState extends State<S02TranslateHome>
+    with WidgetsBindingObserver {
   // WARNA APLIKASI
   static const Color primary = Color(0xFF4361EE);
   static const Color navy = Color(0xFF15192D);
@@ -45,74 +60,227 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
 
   String? _error;
 
+  final FlutterTts _tts = FlutterTts();
+  String _result = '';
+  bool _saving = false;
+  bool _visible = true;
+  bool _foreground = true;
+  int _request = 0;
+  int _speech = 0;
+  int _savedCheck = 0;
+  final List<_TranslationEntry> _history = [];
+  bool _defaultDirection = true;
+
   @override
   void initState() {
     super.initState();
-    _textController = TextEditingController(
-      text: widget.initialText,
-    );
+    _textController = TextEditingController(text: widget.initialText);
+    _defaultDirection = SettingsStore.notifier.value.defaultEnglishToIndonesian;
+    _applyDirection(_defaultDirection);
+    SettingsStore.notifier.addListener(_settingsChanged);
+    LearningStore.changes.addListener(_refreshSaved);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _applyDirection(bool english) {
+    _sourceLanguage = english ? 'English' : 'Indonesia';
+    _targetLanguage = english ? 'Indonesia' : 'English';
+  }
+
+  void _settingsChanged() {
+    final direction = SettingsStore.notifier.value.defaultEnglishToIndonesian;
+    if (!mounted || direction == _defaultDirection) return;
+    _defaultDirection = direction;
+    _invalidate();
+    setState(() => _applyDirection(direction));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.of(context);
+    if (!_visible) unawaited(_stopAudio());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) unawaited(_stopAudio());
   }
 
   @override
   void dispose() {
+    SettingsStore.notifier.removeListener(_settingsChanged);
+    LearningStore.changes.removeListener(_refreshSaved);
+    WidgetsBinding.instance.removeObserver(this);
+    _request++;
+    _speech++;
+    _savedCheck++;
+    unawaited(_tts.stop().then<void>((_) {}, onError: (Object _) {}));
     _textController.dispose();
     super.dispose();
   }
 
-  // PROSES TERJEMAHAN DEMO
-  Future<void> _translate() async {
-    if (_translating) return;
-
-    if (_textController.text.trim().isEmpty) {
-      setState(() {
-        _error = 'Tulis atau tempel teks terlebih dahulu.';
-      });
-      return;
-    }
-
+  void _invalidate() {
+    _request++;
+    _savedCheck++;
+    unawaited(_stopAudio());
     setState(() {
-      _error = null;
-      _translating = true;
       _translated = false;
-    });
-
-    await Future.delayed(
-      const Duration(milliseconds: 900),
-    );
-
-    if (!mounted) return;
-
-    setState(() {
       _translating = false;
-      _translated = true;
+      _saved = false;
+      _result = '';
+      _error = null;
     });
   }
 
-  // SIMULASI AUDIO
-  Future<void> _toggleAudio() async {
-    if (_audioLoading) return;
-
-    if (_audioPlaying) {
-      setState(() {
-        _audioPlaying = false;
-      });
+  Future<void> _translate() async {
+    if (_translating || _saving) return;
+    final input = _textController.text.trim();
+    _invalidate();
+    if (input.isEmpty) {
+      setState(() => _error = 'Tulis atau tempel teks terlebih dahulu.');
       return;
     }
+    final translator = widget.translator;
+    if (translator == null) {
+      setState(() => _error = 'Model penerjemahan belum terhubung.');
+      return;
+    }
+    final request = ++_request;
+    final english = _sourceLanguage == 'English';
+    setState(() => _translating = true);
+    try {
+      if (SettingsStore.notifier.value.hapticFeedback) {
+        await HapticFeedback.selectionClick();
+      }
+      final result = (await translator(
+              input, english ? 'en' : 'id', english ? 'id' : 'en'))
+          .trim();
+      if (!mounted || request != _request) return;
+      if (result.isEmpty) throw StateError('Hasil kosong');
+      setState(() {
+        _result = result;
+        _translated = true;
+        _history.removeWhere((e) =>
+            e.original == input &&
+            e.english == english &&
+            e.translation == result);
+        _history.insert(0, _TranslationEntry(input, result, english));
+        if (_history.length > 50) _history.removeLast();
+      });
+      await _refreshSaved();
+      if (mounted &&
+          request == _request &&
+          _visible &&
+          _foreground &&
+          SettingsStore.notifier.value.autoPlayAudio) {
+        unawaited(_toggleAudio());
+      }
+    } catch (_) {
+      if (mounted && request == _request) {
+        setState(() => _error = 'Terjemahan gagal. Silakan coba lagi.');
+      }
+    } finally {
+      if (mounted && request == _request) {
+        setState(() => _translating = false);
+      }
+    }
+  }
 
-    setState(() {
-      _audioLoading = true;
-    });
+  Future<void> _stopAudio() async {
+    _speech++;
+    if (mounted && (_audioLoading || _audioPlaying)) {
+      setState(() {
+        _audioLoading = false;
+        _audioPlaying = false;
+      });
+    }
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
 
-    await Future.delayed(
-      const Duration(milliseconds: 700),
-    );
+  Future<void> _toggleAudio() async {
+    if (_audioPlaying || _audioLoading) {
+      await _stopAudio();
+      return;
+    }
+    if (!_translated || !_visible || !_foreground) return;
+    final text = _result;
+    final language = _targetLanguage == 'English' ? 'en-US' : 'id-ID';
+    final speech = ++_speech;
+    setState(() => _audioLoading = true);
+    try {
+      await _tts.stop();
+      if (await _tts.isLanguageAvailable(language) != true) {
+        throw StateError('Bahasa suara belum tersedia');
+      }
+      await _tts.setLanguage(language);
+      await _tts.setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
+      await _tts.setVolume(1.0);
+      await _tts.setPitch(1.0);
+      await _tts.awaitSpeakCompletion(true);
+      if (!mounted || speech != _speech || !_visible || !_foreground) return;
+      setState(() {
+        _audioLoading = false;
+        _audioPlaying = true;
+      });
+      await _tts.speak(text);
+    } catch (_) {
+      if (mounted && speech == _speech)
+        _message('Pelafalan tidak dapat diputar.');
+    } finally {
+      if (mounted && speech == _speech) {
+        setState(() {
+          _audioLoading = false;
+          _audioPlaying = false;
+        });
+      }
+    }
+  }
 
+  void _message(String text) {
     if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
 
-    setState(() {
-      _audioLoading = false;
-      _audioPlaying = true;
-    });
+  String _normalize(String text) =>
+      text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  Future<void> _refreshSaved() async {
+    if (!mounted || !_translated) return;
+    final generation = ++_savedCheck;
+    final english = _sourceLanguage == 'English';
+    final word = english ? _textController.text : _result;
+    final meaning = english ? _result : _textController.text;
+    try {
+      final snapshot = await LearningStore.load();
+      if (!mounted || generation != _savedCheck) return;
+      setState(() => _saved = snapshot.words.any((w) =>
+          _normalize(w.word) == _normalize(word) &&
+          _normalize(w.meaning) == _normalize(meaning)));
+    } catch (_) {/* Simpan tetap melakukan pemeriksaan di LearningStore. */}
+  }
+
+  Future<void> _saveResult() async {
+    if (_saving || !_translated || _saved) return;
+    final english = _sourceLanguage == 'English';
+    final word = english ? _textController.text.trim() : _result;
+    final meaning = english ? _result : _textController.text.trim();
+    setState(() => _saving = true);
+    try {
+      await LearningStore.addWord(word: word, meaning: meaning);
+      await _refreshSaved();
+      _message('Terjemahan disimpan ke Library.');
+    } catch (_) {
+      await _refreshSaved();
+      _message(_saved
+          ? 'Terjemahan sudah tersimpan.'
+          : 'Gagal menyimpan terjemahan.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   // TEMPEL TEKS
@@ -134,11 +302,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
       return;
     }
 
-    setState(() {
-      _textController.text = pastedText;
-      _error = null;
-      _translated = false;
-    });
+    _textController.text = pastedText;
+    _invalidate();
   }
 
   // ==========================================
@@ -284,6 +449,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
             label: 'Dari',
             language: _sourceLanguage,
             onSelected: (value) {
+              _invalidate();
               setState(() {
                 _sourceLanguage = value;
 
@@ -301,6 +467,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
             label: 'Ke',
             language: _targetLanguage,
             onSelected: (value) {
+              _invalidate();
               setState(() {
                 _targetLanguage = value;
 
@@ -430,14 +597,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
                 height: 1.5,
               ),
             ),
-            onChanged: (_) {
-              if (_error != null || _translated) {
-                setState(() {
-                  _error = null;
-                  _translated = false;
-                });
-              }
-            },
+            onChanged: (_) => _invalidate(),
           ),
           const SizedBox(height: 15),
           Row(
@@ -452,11 +612,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
                 icon: Icons.close_rounded,
                 tooltip: 'Hapus teks',
                 onTap: () {
-                  setState(() {
-                    _textController.clear();
-                    _translated = false;
-                    _error = null;
-                  });
+                  _textController.clear();
+                  _invalidate();
                 },
               ),
               const SizedBox(width: 10),
@@ -541,7 +698,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
   }
 
   // ==========================================
-  // HASIL TERJEMAHAN DEMO
+  // HASIL TERJEMAHAN
   // ==========================================
   Widget _buildTranslationResult() {
     return Container(
@@ -555,7 +712,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Contoh hasil terjemahan',
+            'Hasil terjemahan',
             style: TextStyle(
               color: muted,
               fontSize: 12,
@@ -563,9 +720,9 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Mempelajari bahasa baru membuka peluang baru.',
-            style: TextStyle(
+          Text(
+            _result,
+            style: const TextStyle(
               color: primary,
               fontSize: 18,
               fontWeight: FontWeight.w700,
@@ -585,17 +742,13 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
                   _audioLoading
                       ? Icons.hourglass_empty
                       : _audioPlaying
-                          ? Icons.pause_rounded
+                          ? Icons.stop_rounded
                           : Icons.volume_up_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               IconButton.filledTonal(
-                onPressed: () {
-                  setState(() {
-                    _saved = !_saved;
-                  });
-                },
+                onPressed: _saving || _saved ? null : _saveResult,
                 icon: Icon(
                   _saved
                       ? Icons.bookmark_rounded
@@ -606,6 +759,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
               const Spacer(),
               TextButton.icon(
                 onPressed: () {
+                  unawaited(_stopAudio());
                   pushScreen(
                     context,
                     const S09QuizSetup(),
@@ -639,7 +793,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
             subtitle: 'Arahkan kamera',
             icon: Icons.document_scanner_outlined,
             dark: true,
-            onTap: () => openTab(context, 1),
+            onTap: () {
+              unawaited(_stopAudio());
+              openTab(context, 1);
+            },
           ),
         ),
         const SizedBox(width: 14),
@@ -650,6 +807,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
             icon: Icons.picture_as_pdf_outlined,
             dark: false,
             onTap: () {
+              unawaited(_stopAudio());
               pushScreen(
                 context,
                 const S06ImportDocument(),
@@ -739,7 +897,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
             ),
             const Spacer(),
             TextButton(
-              onPressed: _showExampleHistory,
+              onPressed: _showHistory,
               child: const Text(
                 'Lihat semua',
                 style: TextStyle(
@@ -767,18 +925,14 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
           ),
           child: Column(
             children: [
-              _recentItem(
-                'Where is the station?',
-                'Di mana stasiunnya?',
-              ),
-              const Divider(
-                color: border,
-                height: 1,
-              ),
-              _recentItem(
-                'Thank you very much',
-                'Terima kasih banyak',
-              ),
+              if (_history.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 17),
+                  child: Text('Belum ada riwayat terjemahan.',
+                      style: TextStyle(color: muted)),
+                )
+              else
+                for (final entry in _history.take(2)) _recentItem(entry),
             ],
           ),
         ),
@@ -789,18 +943,20 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
   // ==========================================
   // ITEM RIWAYAT
   // ==========================================
-  Widget _recentItem(
-    String original,
-    String translation,
-  ) {
+  Widget _recentItem(_TranslationEntry entry, {VoidCallback? close}) {
+    final original = entry.original;
+    final translation = entry.translation;
     return InkWell(
       onTap: () {
+        _invalidate();
         _textController.text = original;
-
         setState(() {
-          _translated = false;
-          _error = null;
+          _applyDirection(entry.english);
+          _result = translation;
+          _translated = true;
         });
+        unawaited(_refreshSaved());
+        close?.call();
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -835,44 +991,27 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
   }
 
   // ==========================================
-  // RIWAYAT CONTOH
-  // ==========================================
-  void _showExampleHistory() {
+  // RIWAYAT SESI
+  void _showHistory() {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       backgroundColor: Colors.white,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Contoh riwayat',
-                  style: TextStyle(
-                    color: navy,
-                    fontSize: 21,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _recentItem(
-                  'Where is the station?',
-                  'Di mana stasiunnya?',
-                ),
-                const Divider(),
-                _recentItem(
-                  'Thank you very much',
-                  'Terima kasih banyak',
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(24),
+          children: [
+            const Text('Riwayat terjemahan',
+                style: TextStyle(
+                    color: navy, fontSize: 21, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            if (_history.isEmpty) const Text('Belum ada riwayat terjemahan.'),
+            for (final entry in _history)
+              _recentItem(entry, close: () => Navigator.pop(sheetContext)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -920,7 +1059,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
 
           return Expanded(
             child: InkWell(
-              onTap: () => openTab(context, index),
+              onTap: () {
+                unawaited(_stopAudio());
+                openTab(context, index);
+              },
               borderRadius: BorderRadius.circular(15),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -959,4 +1101,11 @@ class _S02TranslateHomeState extends State<S02TranslateHome> {
       ),
     );
   }
+}
+
+class _TranslationEntry {
+  final String original;
+  final String translation;
+  final bool english;
+  const _TranslationEntry(this.original, this.translation, this.english);
 }
