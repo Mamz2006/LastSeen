@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../nav.dart';
+import '../theme/theme_extensions.dart';
 import '../widgets/bottom_nav.dart';
 
 // ==============================================
@@ -13,6 +14,7 @@ import '../widgets/bottom_nav.dart';
 // 5. Rekomendasi berdasarkan hasil quiz.
 // 6. Tidak menggunakan data dummy.
 // 7. Font mengikuti tema global LastSeen.
+// 8. Mendukung Light Mode dan Dark Mode.
 // ==============================================
 
 class S11QuizResult extends StatelessWidget {
@@ -28,63 +30,43 @@ class S11QuizResult extends StatelessWidget {
   });
 
   // ==========================================
-  // DESIGN SYSTEM LASTSEEN
-  // ==========================================
-
-  static const Color primary = Color(0xFF4664F2);
-  static const Color purple = Color(0xFF704CF7);
-  static const Color ink = Color(0xFF171C31);
-  static const Color muted = Color(0xFF8791AC);
-  static const Color background = Color(0xFFF5F7FD);
-  static const Color border = Color(0xFFE3E8F5);
-  static const Color lightBlue = Color(0xFFE9EEFF);
-
-  static const Color green = Color(0xFF15A879);
-  static const Color lightGreen = Color(0xFFE7F8F1);
-
-  static const Color red = Color(0xFFE73752);
-  static const Color lightRed = Color(0xFFFFEDF1);
-
-  static const LinearGradient primaryGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [
-      Color(0xFF4265F0),
-      Color(0xFF5654F2),
-      Color(0xFF7448F8),
-    ],
-  );
-
-  // ==========================================
   // TYPOGRAPHY
-  // Mengikuti font global ThemeData
+  // Mengikuti sistem tema terpusat.
   // ==========================================
 
-  static const TextStyle pageTitleStyle = TextStyle(
-    color: ink,
-    fontSize: 27,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.9,
-  );
+  TextStyle _pageTitleStyle(AppThemeColors colors) {
+    return TextStyle(
+      color: colors.ink,
+      fontSize: 27,
+      fontWeight: FontWeight.w800,
+      letterSpacing: -0.9,
+    );
+  }
 
-  static const TextStyle subtitleStyle = TextStyle(
-    color: muted,
-    fontSize: 13,
-    height: 1.4,
-  );
+  TextStyle _subtitleStyle(AppThemeColors colors) {
+    return TextStyle(
+      color: colors.muted,
+      fontSize: 13,
+      height: 1.4,
+    );
+  }
 
-  static const TextStyle sectionTitleStyle = TextStyle(
-    color: ink,
-    fontSize: 18,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.3,
-  );
+  TextStyle _sectionTitleStyle(AppThemeColors colors) {
+    return TextStyle(
+      color: colors.ink,
+      fontSize: 18,
+      fontWeight: FontWeight.w800,
+      letterSpacing: -0.3,
+    );
+  }
 
-  static const TextStyle itemTitleStyle = TextStyle(
-    color: ink,
-    fontSize: 15,
-    fontWeight: FontWeight.w800,
-  );
+  TextStyle _itemTitleStyle(AppThemeColors colors) {
+    return TextStyle(
+      color: colors.ink,
+      fontSize: 15,
+      fontWeight: FontWeight.w800,
+    );
+  }
 
   // ==========================================
   // VALIDASI HASIL QUIZ
@@ -119,7 +101,10 @@ class S11QuizResult extends StatelessWidget {
 
       if (value.isEmpty) continue;
 
-      final normalized = value.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      final normalized = value.toLowerCase().replaceAll(
+            RegExp(r'\s+'),
+            ' ',
+          );
 
       if (seen.add(normalized)) {
         items.add(value);
@@ -185,13 +170,19 @@ class S11QuizResult extends StatelessWidget {
   // SHADOW
   // ==========================================
 
-  List<BoxShadow> get _cardShadow => [
-        BoxShadow(
-          color: const Color(0xFF8995BC).withValues(alpha: 0.10),
-          blurRadius: 20,
-          offset: const Offset(0, 7),
+  List<BoxShadow> _cardShadow(
+    AppThemeColors colors,
+  ) {
+    return [
+      BoxShadow(
+        color: colors.muted.withValues(
+          alpha: 0.10,
         ),
-      ];
+        blurRadius: 20,
+        offset: const Offset(0, 7),
+      ),
+    ];
+  }
 
   // ==========================================
   // NAVIGASI
@@ -210,41 +201,45 @@ class S11QuizResult extends StatelessWidget {
   // ==========================================
 
   Widget _buildHeader(BuildContext context) {
+    final colors = context.appColors;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Material(
-          color: Colors.white,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(18),
           elevation: 2,
-          shadowColor: const Color(0x178D9AB7),
+          shadowColor: colors.muted.withValues(
+            alpha: 0.09,
+          ),
           child: InkWell(
             onTap: () => _backToLearn(context),
             borderRadius: BorderRadius.circular(18),
-            child: const SizedBox(
+            child: SizedBox(
               width: 49,
               height: 49,
               child: Icon(
                 Icons.arrow_back_ios_new_rounded,
-                color: ink,
+                color: colors.ink,
                 size: 23,
               ),
             ),
           ),
         ),
         const SizedBox(width: 14),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'Quiz Result',
-                style: pageTitleStyle,
+                style: _pageTitleStyle(colors),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 'Lihat hasil dan evaluasi latihanmu',
-                style: subtitleStyle,
+                style: _subtitleStyle(colors),
               ),
             ],
           ),
@@ -257,7 +252,9 @@ class S11QuizResult extends StatelessWidget {
   // CIRCULAR PROGRESS
   // ==========================================
 
-  Widget _buildCircularScore() {
+  Widget _buildCircularScore(
+    AppThemeColors colors,
+  ) {
     return SizedBox(
       width: 142,
       height: 142,
@@ -266,7 +263,9 @@ class S11QuizResult extends StatelessWidget {
           begin: 0.0,
           end: _progress,
         ),
-        duration: const Duration(milliseconds: 850),
+        duration: const Duration(
+          milliseconds: 850,
+        ),
         curve: Curves.easeOutCubic,
         builder: (context, value, child) {
           return Stack(
@@ -277,11 +276,11 @@ class S11QuizResult extends StatelessWidget {
                   value: value,
                   strokeWidth: 10,
                   strokeCap: StrokeCap.round,
-                  backgroundColor: Colors.white.withValues(
+                  backgroundColor: colors.white.withValues(
                     alpha: 0.20,
                   ),
-                  valueColor: const AlwaysStoppedAnimation<Color>(
-                    Colors.white,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    colors.white,
                   ),
                 ),
               ),
@@ -290,18 +289,20 @@ class S11QuizResult extends StatelessWidget {
                 children: [
                   Text(
                     '${(value * 100).round()}%',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: colors.white,
                       fontSize: 40,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -1.7,
                     ),
                   ),
                   const SizedBox(height: 2),
-                  const Text(
+                  Text(
                     'Skor akhir',
                     style: TextStyle(
-                      color: Color(0xFFE5E7FF),
+                      color: colors.white.withValues(
+                        alpha: 0.88,
+                      ),
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
                     ),
@@ -319,16 +320,20 @@ class S11QuizResult extends StatelessWidget {
   // HERO CARD
   // ==========================================
 
-  Widget _buildResultCard() {
+  Widget _buildResultCard(
+    AppThemeColors colors,
+  ) {
     return Container(
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: primaryGradient,
+        gradient: colors.primaryGradient,
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
-            color: purple.withValues(alpha: 0.25),
+            color: colors.brandSecondary.withValues(
+              alpha: 0.25,
+            ),
             blurRadius: 27,
             offset: const Offset(0, 12),
           ),
@@ -336,7 +341,10 @@ class S11QuizResult extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          // Dekorasi lingkaran kanan atas.
+          // ==================================
+          // DEKORASI LINGKARAN KANAN ATAS
+          // ==================================
+
           Positioned(
             top: -75,
             right: -65,
@@ -344,7 +352,7 @@ class S11QuizResult extends StatelessWidget {
               width: 230,
               height: 230,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(
+                color: colors.white.withValues(
                   alpha: 0.07,
                 ),
                 shape: BoxShape.circle,
@@ -352,7 +360,10 @@ class S11QuizResult extends StatelessWidget {
             ),
           ),
 
-          // Dekorasi lingkaran kiri bawah.
+          // ==================================
+          // DEKORASI LINGKARAN KIRI BAWAH
+          // ==================================
+
           Positioned(
             bottom: -100,
             left: -70,
@@ -360,7 +371,7 @@ class S11QuizResult extends StatelessWidget {
               width: 230,
               height: 230,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(
+                color: colors.white.withValues(
                   alpha: 0.06,
                 ),
                 shape: BoxShape.circle,
@@ -368,12 +379,16 @@ class S11QuizResult extends StatelessWidget {
             ),
           ),
 
+          // ==================================
+          // DEKORASI SPARKLE
+          // ==================================
+
           Positioned(
             top: 75,
             left: 27,
             child: Icon(
               Icons.auto_awesome_rounded,
-              color: Colors.white.withValues(
+              color: colors.white.withValues(
                 alpha: 0.65,
               ),
               size: 24,
@@ -385,7 +400,7 @@ class S11QuizResult extends StatelessWidget {
             right: 25,
             child: Icon(
               Icons.auto_awesome_rounded,
-              color: Colors.white.withValues(
+              color: colors.white.withValues(
                 alpha: 0.50,
               ),
               size: 20,
@@ -401,47 +416,67 @@ class S11QuizResult extends StatelessWidget {
             ),
             child: Column(
               children: [
+                // ==================================
+                // LABEL LATIHAN SELESAI
+                // ==================================
+
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 15,
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(
+                    color: colors.white.withValues(
                       alpha: 0.14,
                     ),
                     borderRadius: BorderRadius.circular(22),
                   ),
-                  child: const Text(
+                  child: Text(
                     'LATIHAN SELESAI',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: colors.white,
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.0,
                     ),
                   ),
                 ),
+
                 const SizedBox(height: 22),
-                _buildCircularScore(),
+
+                // ==================================
+                // ANIMASI SKOR AKHIR
+                // ==================================
+
+                _buildCircularScore(colors),
+
                 const SizedBox(height: 22),
+
+                // ==================================
+                // PESAN HASIL QUIZ
+                // ==================================
+
                 Text(
                   _resultTitle,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: colors.white,
                     fontSize: 24,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.6,
                   ),
                 ),
+
                 const SizedBox(height: 8),
+
                 Text(
                   'Kamu menjawab $_correctCount dari '
                   '$total soal dengan benar.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFFE5E7FF),
+                  style: TextStyle(
+                    color: colors.white.withValues(
+                      alpha: 0.88,
+                    ),
                     fontSize: 13,
                     height: 1.5,
                   ),
@@ -459,6 +494,7 @@ class S11QuizResult extends StatelessWidget {
   // ==========================================
 
   Widget _buildStatCard({
+    required AppThemeColors colors,
     required IconData icon,
     required String value,
     required String label,
@@ -472,10 +508,12 @@ class S11QuizResult extends StatelessWidget {
           vertical: 16,
         ),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(23),
-          border: Border.all(color: border),
-          boxShadow: _cardShadow,
+          border: Border.all(
+            color: colors.border,
+          ),
+          boxShadow: _cardShadow(colors),
         ),
         child: Column(
           children: [
@@ -509,8 +547,8 @@ class S11QuizResult extends StatelessWidget {
             Text(
               label,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: muted,
+              style: TextStyle(
+                color: colors.muted,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
               ),
@@ -521,31 +559,56 @@ class S11QuizResult extends StatelessWidget {
     );
   }
 
-  Widget _buildStatistics() {
+  // ==========================================
+  // STATISTIK HASIL QUIZ
+  // ==========================================
+
+  Widget _buildStatistics(
+    AppThemeColors colors,
+  ) {
     return Row(
       children: [
+        // ==================================
+        // TOTAL SOAL
+        // ==================================
+
         _buildStatCard(
+          colors: colors,
           icon: Icons.format_list_bulleted_rounded,
           value: '$total',
           label: 'Total soal',
-          color: primary,
-          iconBackground: lightBlue,
+          color: colors.primary,
+          iconBackground: colors.selected,
         ),
+
         const SizedBox(width: 10),
+
+        // ==================================
+        // JAWABAN BENAR
+        // ==================================
+
         _buildStatCard(
+          colors: colors,
           icon: Icons.check_circle_rounded,
           value: '$_correctCount',
           label: 'Benar',
-          color: green,
-          iconBackground: lightGreen,
+          color: colors.success,
+          iconBackground: colors.successBackground,
         ),
+
         const SizedBox(width: 10),
+
+        // ==================================
+        // JAWABAN SALAH
+        // ==================================
+
         _buildStatCard(
+          colors: colors,
           icon: Icons.cancel_rounded,
           value: '$_wrongCount',
           label: 'Salah',
-          color: red,
-          iconBackground: lightRed,
+          color: colors.error,
+          iconBackground: colors.errorBackground,
         ),
       ],
     );
@@ -555,7 +618,10 @@ class S11QuizResult extends StatelessWidget {
   // ITEM MATERI YANG SALAH
   // ==========================================
 
-  Widget _buildReviewItem(String item) {
+  Widget _buildReviewItem(
+    AppThemeColors colors,
+    String item,
+  ) {
     // S10 mengirimkan format:
     // Kata Inggris = arti Indonesia
 
@@ -565,11 +631,21 @@ class S11QuizResult extends StatelessWidget {
     final String meaning;
 
     if (separator >= 0) {
-      word = item.substring(0, separator).trim();
+      word = item
+          .substring(
+            0,
+            separator,
+          )
+          .trim();
 
-      meaning = item.substring(separator + 3).trim();
+      meaning = item
+          .substring(
+            separator + 3,
+          )
+          .trim();
     } else {
       word = item;
+
       meaning = '';
     }
 
@@ -585,12 +661,12 @@ class S11QuizResult extends StatelessWidget {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: lightRed,
+              color: colors.errorBackground,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.cancel_outlined,
-              color: red,
+              color: colors.error,
               size: 25,
             ),
           ),
@@ -601,13 +677,13 @@ class S11QuizResult extends StatelessWidget {
               children: [
                 Text(
                   word,
-                  style: itemTitleStyle,
+                  style: _itemTitleStyle(colors),
                 ),
                 if (meaning.isNotEmpty) ...[
                   const SizedBox(height: 5),
                   Text(
                     meaning,
-                    style: subtitleStyle,
+                    style: _subtitleStyle(colors),
                   ),
                 ],
               ],
@@ -622,7 +698,9 @@ class S11QuizResult extends StatelessWidget {
   // DAFTAR MATERI REVIEW
   // ==========================================
 
-  Widget _buildReviewSection() {
+  Widget _buildReviewSection(
+    AppThemeColors colors,
+  ) {
     final items = _reviewWords;
 
     return Column(
@@ -630,16 +708,16 @@ class S11QuizResult extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'Perlu ditinjau',
-                style: sectionTitleStyle,
+                style: _sectionTitleStyle(colors),
               ),
             ),
             Text(
               '${items.length} materi',
-              style: const TextStyle(
-                color: red,
+              style: TextStyle(
+                color: colors.error,
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
               ),
@@ -650,32 +728,47 @@ class S11QuizResult extends StatelessWidget {
         Container(
           width: double.infinity,
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.surface,
             borderRadius: BorderRadius.circular(25),
-            border: Border.all(color: border),
-            boxShadow: _cardShadow,
+            border: Border.all(
+              color: colors.border,
+            ),
+            boxShadow: _cardShadow(colors),
           ),
           child: items.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(18),
+
+              // ==================================
+              // DETAIL MATERI BELUM TERSEDIA
+              // ==================================
+
+              ? Padding(
+                  padding: const EdgeInsets.all(18),
                   child: Text(
                     'Detail materi yang salah '
                     'belum tersedia.',
-                    style: subtitleStyle,
+                    style: _subtitleStyle(colors),
                   ),
                 )
+
+              // ==================================
+              // DAFTAR MATERI YANG SALAH
+              // ==================================
+
               : Column(
                   children: [
                     for (int i = 0; i < items.length; i++) ...[
-                      _buildReviewItem(items[i]),
+                      _buildReviewItem(
+                        colors,
+                        items[i],
+                      ),
                       if (i < items.length - 1)
-                        const Padding(
-                          padding: EdgeInsets.only(
+                        Padding(
+                          padding: const EdgeInsets.only(
                             left: 74,
                             right: 15,
                           ),
                           child: Divider(
-                            color: border,
+                            color: colors.border,
                             height: 1,
                           ),
                         ),
@@ -691,14 +784,18 @@ class S11QuizResult extends StatelessWidget {
   // SEMUA JAWABAN BENAR
   // ==========================================
 
-  Widget _buildPerfectScoreCard() {
+  Widget _buildPerfectScoreCard(
+    AppThemeColors colors,
+  ) {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: lightGreen,
+        color: colors.successBackground,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: green.withValues(alpha: 0.20),
+          color: colors.success.withValues(
+            alpha: 0.20,
+          ),
         ),
       ),
       child: Row(
@@ -707,34 +804,36 @@ class S11QuizResult extends StatelessWidget {
             width: 49,
             height: 49,
             decoration: BoxDecoration(
-              color: green.withValues(alpha: 0.13),
+              color: colors.success.withValues(
+                alpha: 0.13,
+              ),
               shape: BoxShape.circle,
             ),
-            child: const Icon(
+            child: Icon(
               Icons.emoji_events_rounded,
-              color: green,
+              color: colors.success,
               size: 29,
             ),
           ),
           const SizedBox(width: 14),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Semua jawaban benar!',
                   style: TextStyle(
-                    color: green,
+                    color: colors.success,
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                SizedBox(height: 5),
+                const SizedBox(height: 5),
                 Text(
                   'Tidak ada jawaban yang salah '
                   'pada sesi quiz ini.',
                   style: TextStyle(
-                    color: green,
+                    color: colors.success,
                     fontSize: 13,
                     height: 1.5,
                   ),
@@ -751,15 +850,19 @@ class S11QuizResult extends StatelessWidget {
   // REKOMENDASI BELAJAR
   // ==========================================
 
-  Widget _buildRecommendationCard() {
+  Widget _buildRecommendationCard(
+    AppThemeColors colors,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: border),
-        boxShadow: _cardShadow,
+        border: Border.all(
+          color: colors.border,
+        ),
+        boxShadow: _cardShadow(colors),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -768,12 +871,12 @@ class S11QuizResult extends StatelessWidget {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: lightBlue,
+              color: colors.selected,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.lightbulb_outline_rounded,
-              color: primary,
+              color: colors.primary,
               size: 27,
             ),
           ),
@@ -782,15 +885,15 @@ class S11QuizResult extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Rekomendasi belajar',
-                  style: itemTitleStyle,
+                  style: _itemTitleStyle(colors),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   _recommendation,
-                  style: const TextStyle(
-                    color: muted,
+                  style: TextStyle(
+                    color: colors.muted,
                     fontSize: 13,
                     height: 1.5,
                   ),
@@ -808,6 +911,7 @@ class S11QuizResult extends StatelessWidget {
   // ==========================================
 
   Widget _buildPrimaryButton({
+    required AppThemeColors colors,
     required String label,
     required IconData icon,
     required VoidCallback onTap,
@@ -816,18 +920,20 @@ class S11QuizResult extends StatelessWidget {
       width: double.infinity,
       height: 57,
       decoration: BoxDecoration(
-        gradient: primaryGradient,
+        gradient: colors.primaryGradient,
         borderRadius: BorderRadius.circular(30),
         boxShadow: [
           BoxShadow(
-            color: purple.withValues(alpha: 0.25),
+            color: colors.brandSecondary.withValues(
+              alpha: 0.25,
+            ),
             blurRadius: 23,
             offset: const Offset(0, 10),
           ),
         ],
       ),
       child: Material(
-        color: Colors.transparent,
+        color: colors.transparent,
         borderRadius: BorderRadius.circular(30),
         child: InkWell(
           onTap: onTap,
@@ -838,8 +944,8 @@ class S11QuizResult extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: colors.white,
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                   ),
@@ -847,7 +953,7 @@ class S11QuizResult extends StatelessWidget {
                 const SizedBox(width: 12),
                 Icon(
                   icon,
-                  color: Colors.white,
+                  color: colors.white,
                   size: 24,
                 ),
               ],
@@ -862,17 +968,21 @@ class S11QuizResult extends StatelessWidget {
   // TOMBOL KEMBALI KE LEARN
   // ==========================================
 
-  Widget _buildBackButton(BuildContext context) {
+  Widget _buildBackButton(
+    BuildContext context,
+  ) {
+    final colors = context.appColors;
+
     return SizedBox(
       width: double.infinity,
       height: 54,
       child: OutlinedButton(
         onPressed: () => _backToLearn(context),
         style: OutlinedButton.styleFrom(
-          foregroundColor: primary,
-          backgroundColor: Colors.white,
-          side: const BorderSide(
-            color: border,
+          foregroundColor: colors.primary,
+          backgroundColor: colors.surface,
+          side: BorderSide(
+            color: colors.border,
             width: 1.4,
           ),
           shape: RoundedRectangleBorder(
@@ -897,6 +1007,8 @@ class S11QuizResult extends StatelessWidget {
   Widget _buildInvalidResult(
     BuildContext context,
   ) {
+    final colors = context.appColors;
+
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.all(20),
@@ -907,36 +1019,37 @@ class S11QuizResult extends StatelessWidget {
           child: Container(
             width: 95,
             height: 95,
-            decoration: const BoxDecoration(
-              color: lightBlue,
+            decoration: BoxDecoration(
+              color: colors.selected,
               shape: BoxShape.circle,
             ),
-            child: const Icon(
+            child: Icon(
               Icons.assignment_outlined,
-              color: primary,
+              color: colors.primary,
               size: 44,
             ),
           ),
         ),
         const SizedBox(height: 22),
-        const Text(
+        Text(
           'Hasil belum tersedia',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: ink,
+            color: colors.ink,
             fontSize: 23,
             fontWeight: FontWeight.w800,
           ),
         ),
         const SizedBox(height: 10),
-        const Text(
+        Text(
           'Data hasil quiz tidak valid atau '
           'sesi latihan belum selesai.',
           textAlign: TextAlign.center,
-          style: subtitleStyle,
+          style: _subtitleStyle(colors),
         ),
         const SizedBox(height: 28),
         _buildPrimaryButton(
+          colors: colors,
           label: 'Kembali ke Learn',
           icon: Icons.arrow_forward_rounded,
           onTap: () => _backToLearn(context),
@@ -952,6 +1065,8 @@ class S11QuizResult extends StatelessWidget {
   Widget _buildResultContent(
     BuildContext context,
   ) {
+    final colors = context.appColors;
+
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
@@ -961,36 +1076,55 @@ class S11QuizResult extends StatelessWidget {
         28,
       ),
       children: [
+        // ==================================
         // HEADER
+        // ==================================
+
         _buildHeader(context),
 
         const SizedBox(height: 24),
 
+        // ==================================
         // SKOR AKHIR
-        _buildResultCard(),
+        // ==================================
+
+        _buildResultCard(colors),
 
         const SizedBox(height: 22),
 
+        // ==================================
         // STATISTIK
-        _buildStatistics(),
+        // ==================================
+
+        _buildStatistics(colors),
 
         const SizedBox(height: 25),
 
+        // ==================================
         // MATERI YANG SALAH
+        // ==================================
+
         if (_wrongCount > 0)
-          _buildReviewSection()
+          _buildReviewSection(colors)
         else
-          _buildPerfectScoreCard(),
+          _buildPerfectScoreCard(colors),
 
         const SizedBox(height: 22),
 
-        // REKOMENDASI
-        _buildRecommendationCard(),
+        // ==================================
+        // REKOMENDASI BELAJAR
+        // ==================================
+
+        _buildRecommendationCard(colors),
 
         const SizedBox(height: 26),
 
+        // ==================================
         // TOMBOL UTAMA
+        // ==================================
+
         _buildPrimaryButton(
+          colors: colors,
           label: _wrongCount > 0 ? 'Review Kosakata' : 'Buka Library',
           icon: Icons.arrow_forward_rounded,
           onTap: () => _openLibrary(context),
@@ -998,7 +1132,10 @@ class S11QuizResult extends StatelessWidget {
 
         const SizedBox(height: 13),
 
+        // ==================================
         // KEMBALI KE LEARN
+        // ==================================
+
         _buildBackButton(context),
 
         const SizedBox(height: 8),
@@ -1012,17 +1149,30 @@ class S11QuizResult extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ======================================
+    // SISTEM TEMA TERPUSAT
+    // ======================================
+
+    final colors = context.appColors;
+
     final embedded = MainTabShell.isEmbedded(context);
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: colors.background,
+
       body: SafeArea(
         child: _validResult
             ? _buildResultContent(context)
             : _buildInvalidResult(context),
       ),
 
+      // ======================================
+      // BOTTOM NAVIGATION
+      // ======================================
       // Hindari bottom navigation ganda.
+      // SafeArea tersedia di bottom_nav.dart.
+      // ======================================
+
       bottomNavigationBar: embedded
           ? null
           : BottomNav(

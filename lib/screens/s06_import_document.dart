@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../nav.dart';
+import '../theme/theme_extensions.dart';
 import 's05_ocr_review.dart';
 import 's07_pdf_reader.dart';
 
@@ -12,13 +13,8 @@ class S06ImportDocument extends StatefulWidget {
 }
 
 class _S06ImportDocumentState extends State<S06ImportDocument> {
-  // WARNA APLIKASI
-  static const Color primary = Color(0xFF4361EE);
-  static const Color navy = Color(0xFF15192D);
-  static const Color muted = Color(0xFF747E94);
-  static const Color background = Color(0xFFF8F9FD);
-  static const Color border = Color(0xFFDCE2F0);
-  static const Color lightBlue = Color(0xFFE9EEFF);
+  // WARNA DARI TEMA TERPUSAT
+  AppThemeColors get colors => context.appColors;
 
   bool _busy = false;
 
@@ -82,7 +78,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   void _showImportOptions() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: colors.surface,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) {
@@ -97,10 +93,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
+                Text(
                   'Pilih jenis dokumen',
                   style: TextStyle(
-                    color: navy,
+                    color: colors.ink,
                     fontSize: 20,
                     fontWeight: FontWeight.w700,
                   ),
@@ -113,22 +109,22 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 8,
                   ),
-                  leading: const Icon(
+                  leading: Icon(
                     Icons.photo_library_outlined,
-                    color: primary,
+                    color: colors.primary,
                     size: 25,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Foto dari galeri',
                     style: TextStyle(
-                      color: navy,
+                      color: colors.ink,
                       fontSize: 16,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right_rounded,
-                    color: muted,
+                    color: colors.muted,
                   ),
                   onTap: () {
                     Navigator.pop(sheetContext);
@@ -143,22 +139,22 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 8,
                   ),
-                  leading: const Icon(
+                  leading: Icon(
                     Icons.picture_as_pdf_outlined,
-                    color: primary,
+                    color: colors.primary,
                     size: 25,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Dokumen PDF',
                     style: TextStyle(
-                      color: navy,
+                      color: colors.ink,
                       fontSize: 16,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right_rounded,
-                    color: muted,
+                    color: colors.muted,
                   ),
                   onTap: () {
                     Navigator.pop(sheetContext);
@@ -203,7 +199,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: colors.background,
       body: SafeArea(
         child: Column(
           children: [
@@ -235,8 +231,8 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                         // LOADING
                         if (_busy) ...[
                           const SizedBox(height: 16),
-                          const LinearProgressIndicator(
-                            color: primary,
+                          LinearProgressIndicator(
+                            color: colors.primary,
                           ),
                         ],
 
@@ -248,10 +244,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                         const SizedBox(height: 32),
 
                         // JUDUL FILE TERAKHIR
-                        const Text(
+                        Text(
                           'File terakhir',
                           style: TextStyle(
-                            color: navy,
+                            color: colors.ink,
                             fontSize: 19,
                             fontWeight: FontWeight.w700,
                           ),
@@ -283,33 +279,33 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
     return Row(
       children: [
         Material(
-          color: Colors.white,
-          shape: const CircleBorder(
+          color: colors.surface,
+          shape: CircleBorder(
             side: BorderSide(
-              color: border,
+              color: colors.border,
               width: 1.5,
             ),
           ),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: _goBack,
-            child: const SizedBox(
+            child: SizedBox(
               height: 48,
               width: 48,
               child: Icon(
                 Icons.arrow_back_rounded,
-                color: navy,
+                color: colors.ink,
                 size: 22,
               ),
             ),
           ),
         ),
         const SizedBox(width: 15),
-        const Expanded(
+        Expanded(
           child: Text(
             'Import dokumen',
             style: TextStyle(
-              color: navy,
+              color: colors.ink,
               fontSize: 27,
               fontWeight: FontWeight.w700,
             ),
@@ -324,13 +320,15 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   // ==========================================
   Widget _buildUploadArea() {
     return Material(
-      color: const Color(0xFFF1F3FF),
+      color: colors.selected,
       borderRadius: BorderRadius.circular(30),
       child: InkWell(
         onTap: _busy ? null : _showImportOptions,
         borderRadius: BorderRadius.circular(30),
         child: CustomPaint(
-          foregroundPainter: _DashedBorderPainter(),
+          foregroundPainter: _DashedBorderPainter(
+            color: colors.primary.withValues(alpha: 0.55),
+          ),
           child: SizedBox(
             width: double.infinity,
             height: 226,
@@ -342,12 +340,12 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                   width: 75,
                   height: 75,
                   decoration: BoxDecoration(
-                    color: primary,
+                    color: colors.brandPrimary,
                     borderRadius: BorderRadius.circular(24),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.upload_file_rounded,
-                    color: Colors.white,
+                    color: colors.white,
                     size: 34,
                   ),
                 ),
@@ -355,11 +353,11 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                 const SizedBox(height: 21),
 
                 // JUDUL
-                const Text(
+                Text(
                   'Pilih file dari perangkat',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: navy,
+                    color: colors.ink,
                     fontSize: 19,
                     fontWeight: FontWeight.w700,
                   ),
@@ -368,10 +366,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                 const SizedBox(height: 7),
 
                 // FORMAT FILE
-                const Text(
+                Text(
                   'JPG, PNG, atau PDF',
                   style: TextStyle(
-                    color: muted,
+                    color: colors.muted,
                     fontSize: 14,
                   ),
                 ),
@@ -391,15 +389,15 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       width: double.infinity,
       padding: const EdgeInsets.all(19),
       decoration: BoxDecoration(
-        color: lightBlue,
+        color: colors.selected,
         borderRadius: BorderRadius.circular(22),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.info_outline_rounded,
-            color: primary,
+            color: colors.primary,
             size: 22,
           ),
           SizedBox(width: 15),
@@ -408,7 +406,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
               'Pastikan teks tidak buram. '
               'PDF hasil scan akan diproses OCR.',
               style: TextStyle(
-                color: Color(0xFF475477),
+                color: colors.ink,
                 fontSize: 14,
                 height: 1.5,
               ),
@@ -429,9 +427,9 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
         vertical: 4,
       ),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         border: Border.all(
-          color: border,
+          color: colors.border,
           width: 1.3,
         ),
         borderRadius: BorderRadius.circular(22),
@@ -445,9 +443,9 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
             detail: '12 halaman',
           ),
 
-          const Divider(
+          Divider(
             height: 1,
-            color: border,
+            color: colors.border,
           ),
 
           // FILE FOTO CONTOH
@@ -479,7 +477,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
           children: [
             Icon(
               icon,
-              color: primary,
+              color: colors.primary,
               size: 24,
             ),
             const SizedBox(width: 17),
@@ -490,8 +488,8 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                   Text(
                     name,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: navy,
+                    style: TextStyle(
+                      color: colors.ink,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
@@ -499,17 +497,17 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                   const SizedBox(height: 3),
                   Text(
                     detail,
-                    style: const TextStyle(
-                      color: muted,
+                    style: TextStyle(
+                      color: colors.muted,
                       fontSize: 13,
                     ),
                   ),
                 ],
               ),
             ),
-            const Icon(
+            Icon(
               Icons.chevron_right_rounded,
-              color: muted,
+              color: colors.muted,
               size: 22,
             ),
           ],
@@ -539,11 +537,11 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
     ];
 
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: colors.surface,
         border: Border(
           top: BorderSide(
-            color: border,
+            color: colors.border,
           ),
         ),
       ),
@@ -571,12 +569,12 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                       width: 49,
                       height: 35,
                       decoration: BoxDecoration(
-                        color: selected ? lightBlue : Colors.transparent,
+                        color: selected ? colors.selected : colors.transparent,
                         borderRadius: BorderRadius.circular(22),
                       ),
                       child: Icon(
                         icons[index],
-                        color: selected ? primary : const Color(0xFF9BA5BF),
+                        color: selected ? colors.primary : colors.inactive,
                         size: 22,
                       ),
                     ),
@@ -589,7 +587,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                       child: Text(
                         labels[index],
                         style: TextStyle(
-                          color: selected ? primary : muted,
+                          color: selected ? colors.primary : colors.muted,
                           fontSize: 11,
                           fontWeight:
                               selected ? FontWeight.w700 : FontWeight.w500,
@@ -611,10 +609,14 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 // BORDER PUTUS-PUTUS AREA UPLOAD
 // ==========================================
 class _DashedBorderPainter extends CustomPainter {
+  const _DashedBorderPainter({required this.color});
+
+  final Color color;
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFFA3B4FF)
+      ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.3;
 
@@ -648,7 +650,7 @@ class _DashedBorderPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) {
-    return false;
+  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) {
+    return oldDelegate.color != color;
   }
 }

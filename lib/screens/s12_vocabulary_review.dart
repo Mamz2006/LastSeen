@@ -6,6 +6,8 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../nav.dart';
 import '../services/learning_store.dart';
 import '../services/settings_store.dart';
+import '../theme/theme_extensions.dart';
+
 import 's13_vocabulary.dart';
 
 // ==============================================
@@ -16,7 +18,9 @@ import 's13_vocabulary.dart';
 // - Target mengikuti pilihan pengguna
 // - Statistik berdasarkan aktivitas nyata
 // - Pelafalan menggunakan Flutter TTS
-// - Desain konsisten dengan Smart Learning
+// - Auto Play Audio mengikuti SettingsStore
+// - Kecepatan TTS mengikuti SettingsStore
+// - Mendukung Light Mode dan Dark Mode
 // ==============================================
 
 class S12VocabularyReview extends StatefulWidget {
@@ -34,18 +38,10 @@ class S12VocabularyReview extends StatefulWidget {
 class _S12VocabularyReviewState extends State<S12VocabularyReview>
     with WidgetsBindingObserver {
   // ==========================================
-  // DESIGN SYSTEM LASTSEEN
+  // SISTEM TEMA TERPUSAT
   // ==========================================
 
-  static const Color primary = Color(0xFF4664F2);
-  static const Color ink = Color(0xFF171C31);
-  static const Color muted = Color(0xFF8791AC);
-  static const Color background = Color(0xFFF5F7FD);
-  static const Color border = Color(0xFFE3E8F5);
-
-  static const Color green = Color(0xFF15A879);
-  static const Color orange = Color(0xFFEC8C00);
-  static const Color red = Color(0xFFE73752);
+  AppThemeColors get colors => context.appColors;
 
   // ==========================================
   // CONTROLLER
@@ -74,30 +70,43 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   int _speechGeneration = 0;
 
   Timer? _reloadTimer;
+
   bool _appActive = true;
   bool _openingLibrary = false;
+
   int _autoSpeechGeneration = 0;
+
+  // ==========================================
+  // AUTO PLAY AUDIO
+  // ==========================================
 
   void _scheduleAutoSpeech() {
     final generation = ++_autoSpeechGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted ||
-          generation != _autoSpeechGeneration ||
-          !_visible ||
-          !_appActive ||
-          _openingLibrary ||
-          _pickerOpen ||
-          _loading ||
-          _saving ||
-          _loadFailed ||
-          _data?.dailyGoal == null ||
-          ModalRoute.of(context)?.isCurrent == false ||
-          !SettingsStore.notifier.value.autoPlayAudio) return;
-      final word = _currentWord;
-      if (word != null && !_speaking) {
-        await _speakWord(word);
-      }
-    });
+
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) async {
+        if (!mounted ||
+            generation != _autoSpeechGeneration ||
+            !_visible ||
+            !_appActive ||
+            _openingLibrary ||
+            _pickerOpen ||
+            _loading ||
+            _saving ||
+            _loadFailed ||
+            _data?.dailyGoal == null ||
+            ModalRoute.of(context)?.isCurrent == false ||
+            !SettingsStore.notifier.value.autoPlayAudio) {
+          return;
+        }
+
+        final word = _currentWord;
+
+        if (word != null && !_speaking) {
+          await _speakWord(word);
+        }
+      },
+    );
   }
 
   // ==========================================
@@ -147,6 +156,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     AppLifecycleState state,
   ) {
     _appActive = state == AppLifecycleState.resumed;
+
     if (_appActive) {
       if (!_saving) {
         _reload();
@@ -251,12 +261,17 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       });
 
       final current = _currentWord;
+
       if (current?.id != previousWord?.id ||
           current?.word != previousWord?.word ||
           current?.meaning != previousWord?.meaning) {
         await _stopSpeaking();
-        if (mounted && generation == _loadGeneration) _scheduleAutoSpeech();
+
+        if (mounted && generation == _loadGeneration) {
+          _scheduleAutoSpeech();
+        }
       }
+
       return mounted && generation == _loadGeneration;
     } catch (_) {
       if (!mounted || generation != _loadGeneration) {
@@ -331,6 +346,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
       if (existing != null) {
         await _reload();
+
         return;
       }
 
@@ -360,6 +376,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         setState(() {
           _pickerOpen = false;
         });
+
         _scheduleAutoSpeech();
       }
     }
@@ -423,6 +440,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       _currentIndex = 0;
       _flipped = false;
     });
+
     _scheduleAutoSpeech();
   }
 
@@ -444,6 +462,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
       _flipped = false;
     });
+
     _scheduleAutoSpeech();
   }
 
@@ -465,6 +484,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
       _flipped = false;
     });
+
     _scheduleAutoSpeech();
   }
 
@@ -482,6 +502,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     setState(() {
       _flipped = !_flipped;
     });
+
     _scheduleAutoSpeech();
   }
 
@@ -507,11 +528,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   }
 
   Future<void> _speakWord(StudyWord word) async {
-    if (_saving || _loadFailed || !_visible || !_appActive || _openingLibrary)
+    if (_saving || _loadFailed || !_visible || !_appActive || _openingLibrary) {
       return;
+    }
 
     if (_speaking) {
       await _stopSpeaking();
+
       return;
     }
 
@@ -547,10 +570,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         return;
       }
 
-      await _flutterTts.setLanguage(language);
+      await _flutterTts.setLanguage(
+        language,
+      );
 
-      await _flutterTts
-          .setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
+      await _flutterTts.setSpeechRate(
+        SettingsStore.notifier.value.ttsSpeechRate,
+      );
 
       await _flutterTts.setPitch(1.0);
 
@@ -677,6 +703,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         }
 
         _currentIndex = nextIndex;
+
         _flipped = false;
       });
     } catch (_) {
@@ -693,6 +720,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         setState(() {
           _saving = false;
         });
+
         _scheduleAutoSpeech();
       }
     }
@@ -728,6 +756,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     if (!mounted) return;
 
     _openingLibrary = true;
+
     try {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -736,8 +765,10 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       );
     } finally {
       _openingLibrary = false;
+
       if (mounted) {
         await _reload();
+
         _scheduleAutoSpeech();
       }
     }
@@ -751,26 +782,28 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     return Row(
       children: [
         Material(
-          color: Colors.white,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(18),
           elevation: 2,
-          shadowColor: const Color(0x178D9AB7),
+          shadowColor: colors.muted.withValues(
+            alpha: 0.09,
+          ),
           child: InkWell(
             onTap: _saving ? null : _goBack,
             borderRadius: BorderRadius.circular(18),
-            child: const SizedBox(
+            child: SizedBox(
               width: 49,
               height: 49,
               child: Icon(
                 Icons.arrow_back_ios_new_rounded,
-                color: ink,
+                color: colors.ink,
                 size: 24,
               ),
             ),
           ),
         ),
         const SizedBox(width: 14),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -779,17 +812,17 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: ink,
+                  color: colors.ink,
                   fontSize: 27,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.9,
                 ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 'Flashcard dan review adaptif',
                 style: TextStyle(
-                  color: muted,
+                  color: colors.muted,
                   fontSize: 13,
                 ),
               ),
@@ -817,11 +850,11 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'Target hari ini',
                 style: TextStyle(
-                  color: muted,
+                  color: colors.muted,
                   fontSize: 14,
                 ),
               ),
@@ -829,7 +862,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             Text(
               goal == null ? 'Belum dipilih' : '$today / $goal kata',
               style: TextStyle(
-                color: completed ? green : ink,
+                color: completed ? colors.success : colors.ink,
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
               ),
@@ -842,9 +875,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           child: LinearProgressIndicator(
             value: progress,
             minHeight: 9,
-            backgroundColor: const Color(0xFFE2E7F3),
+            backgroundColor: colors.border,
             valueColor: AlwaysStoppedAnimation<Color>(
-              completed ? green : primary,
+              completed ? colors.success : colors.primary,
             ),
           ),
         ),
@@ -864,26 +897,26 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                 ),
               ),
               style: TextButton.styleFrom(
-                foregroundColor: primary,
+                foregroundColor: colors.primary,
               ),
             ),
           ),
         ],
         if (completed) ...[
           const SizedBox(height: 10),
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.check_circle_rounded,
-                color: green,
+                color: colors.success,
                 size: 18,
               ),
-              SizedBox(width: 7),
+              const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   'Target belajar hari ini tercapai!',
                   style: TextStyle(
-                    color: green,
+                    color: colors.success,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
@@ -911,7 +944,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       button: true,
       selected: active,
       child: Material(
-        color: active ? primary : Colors.white,
+        color: active ? colors.brandPrimary : colors.surface,
         borderRadius: BorderRadius.circular(30),
         child: InkWell(
           onTap: _saving ? null : () => _changeFilter(index),
@@ -924,7 +957,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(30),
               border: Border.all(
-                color: active ? primary : border,
+                color: active ? colors.brandPrimary : colors.border,
               ),
             ),
             child: Row(
@@ -933,7 +966,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                 Text(
                   label,
                   style: TextStyle(
-                    color: active ? Colors.white : muted,
+                    color: active ? colors.white : colors.muted,
                     fontSize: 12,
                     fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                   ),
@@ -946,16 +979,16 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                   ),
                   decoration: BoxDecoration(
                     color: active
-                        ? Colors.white.withValues(
+                        ? colors.white.withValues(
                             alpha: 0.20,
                           )
-                        : const Color(0xFFF0F2FA),
+                        : colors.background,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
                     '$count',
                     style: TextStyle(
-                      color: active ? Colors.white : muted,
+                      color: active ? colors.white : colors.muted,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),
@@ -1143,19 +1176,23 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         vertical: 35,
       ),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xFFF4F0FF),
-            Colors.white,
+            colors.infoBackground,
+            colors.surface,
           ],
         ),
         borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: border),
+        border: Border.all(
+          color: colors.border,
+        ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF8593C5).withValues(alpha: 0.12),
+            color: colors.muted.withValues(
+              alpha: 0.12,
+            ),
             blurRadius: 23,
             offset: const Offset(0, 12),
           ),
@@ -1167,22 +1204,22 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           Container(
             width: 82,
             height: 82,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE9E9FF),
+            decoration: BoxDecoration(
+              color: colors.selected,
               shape: BoxShape.circle,
             ),
             child: Icon(
               icon,
               size: 39,
-              color: primary,
+              color: colors.primary,
             ),
           ),
           const SizedBox(height: 23),
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: ink,
+            style: TextStyle(
+              color: colors.ink,
               fontSize: 21,
               fontWeight: FontWeight.w800,
               height: 1.3,
@@ -1192,8 +1229,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           Text(
             description,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: muted,
+            style: TextStyle(
+              color: colors.muted,
               fontSize: 13,
               height: 1.6,
             ),
@@ -1215,8 +1252,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: primary,
-                foregroundColor: Colors.white,
+                backgroundColor: colors.brandPrimary,
+                foregroundColor: colors.white,
                 elevation: 0,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 24,
@@ -1253,13 +1290,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   Color _statusColor(WordLevel level) {
     switch (level) {
       case WordLevel.newWord:
-        return primary;
+        return colors.primary;
 
       case WordLevel.review:
-        return orange;
+        return colors.warning;
 
       case WordLevel.mastered:
-        return green;
+        return colors.success;
     }
   }
 
@@ -1278,10 +1315,10 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     return Row(
       children: [
-        const Text(
+        Text(
           'Flashcard',
           style: TextStyle(
-            color: ink,
+            color: colors.ink,
             fontSize: 15,
             fontWeight: FontWeight.w800,
           ),
@@ -1293,13 +1330,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             vertical: 6,
           ),
           decoration: BoxDecoration(
-            color: const Color(0xFFE9EEFF),
+            color: colors.selected,
             borderRadius: BorderRadius.circular(20),
           ),
           child: Text(
             '${index + 1} / ${words.length}',
-            style: const TextStyle(
-              color: primary,
+            style: TextStyle(
+              color: colors.primary,
               fontSize: 12,
               fontWeight: FontWeight.w800,
             ),
@@ -1318,8 +1355,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       tooltip: _speaking ? 'Hentikan pelafalan' : 'Dengarkan pelafalan',
       onPressed: _saving ? null : () => _speakWord(word),
       style: IconButton.styleFrom(
-        backgroundColor: const Color(0xFFE9EEFF),
-        foregroundColor: primary,
+        backgroundColor: colors.selected,
+        foregroundColor: colors.primary,
       ),
       icon: Icon(
         _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
@@ -1366,7 +1403,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           child: Container(
             height: 100,
             decoration: BoxDecoration(
-              color: const Color(0xFFE0E5F7),
+              color: colors.border,
               borderRadius: BorderRadius.circular(30),
             ),
           ),
@@ -1379,7 +1416,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           child: Container(
             height: 100,
             decoration: BoxDecoration(
-              color: const Color(0xFFEBEEFC),
+              color: colors.selected,
               borderRadius: BorderRadius.circular(30),
             ),
           ),
@@ -1399,19 +1436,23 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               minHeight: 340,
             ),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color(0xFFF5F1FF),
-                  Colors.white,
+                  colors.infoBackground,
+                  colors.surface,
                 ],
               ),
               borderRadius: BorderRadius.circular(30),
-              border: Border.all(color: border),
+              border: Border.all(
+                color: colors.border,
+              ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF8C98BD).withValues(alpha: 0.13),
+                  color: colors.muted.withValues(
+                    alpha: 0.13,
+                  ),
                   blurRadius: 22,
                   offset: const Offset(0, 10),
                 ),
@@ -1462,8 +1503,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
                   Text(
                     _flipped ? 'BAHASA INDONESIA' : 'BAHASA INGGRIS',
-                    style: const TextStyle(
-                      color: muted,
+                    style: TextStyle(
+                      color: colors.muted,
                       fontSize: 11,
                       letterSpacing: 0.5,
                       fontWeight: FontWeight.w700,
@@ -1504,7 +1545,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                       ),
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: _flipped ? primary : ink,
+                        color: _flipped ? colors.primary : colors.ink,
                         fontSize: 32,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.7,
@@ -1523,8 +1564,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                     Text(
                       word.pronunciation,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: muted,
+                      style: TextStyle(
+                        color: colors.muted,
                         fontSize: 16,
                       ),
                     ),
@@ -1542,13 +1583,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                         vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEDF0FA),
+                        color: colors.selected,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
                         word.wordType,
-                        style: const TextStyle(
-                          color: muted,
+                        style: TextStyle(
+                          color: colors.muted,
                           fontSize: 12,
                         ),
                       ),
@@ -1563,24 +1604,24 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Divider(
-                          color: border,
+                          color: colors.border,
                           thickness: 1.5,
                         ),
                       ),
                       IconButton(
                         tooltip: 'Balik kartu',
                         onPressed: _saving ? null : _flipCard,
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.swap_horiz_rounded,
-                          color: primary,
+                          color: colors.primary,
                           size: 28,
                         ),
                       ),
-                      const Expanded(
+                      Expanded(
                         child: Divider(
-                          color: border,
+                          color: colors.border,
                           thickness: 1.5,
                         ),
                       ),
@@ -1627,21 +1668,21 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     return Column(
       key: const ValueKey('hiddenAnswer'),
       children: [
-        const Text(
+        Text(
           'Apa arti kata ini?',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: ink,
+            color: colors.ink,
             fontSize: 16,
             fontWeight: FontWeight.w800,
           ),
         ),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           'Coba ingat jawabannya terlebih dahulu.',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: muted,
+            color: colors.muted,
             fontSize: 12,
             height: 1.5,
           ),
@@ -1664,8 +1705,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             ),
             style: ElevatedButton.styleFrom(
               elevation: 0,
-              backgroundColor: primary,
-              foregroundColor: Colors.white,
+              backgroundColor: colors.brandPrimary,
+              foregroundColor: colors.white,
               padding: const EdgeInsets.symmetric(
                 vertical: 15,
               ),
@@ -1689,10 +1730,10 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         'revealedAnswer-${word.id}',
       ),
       children: [
-        const Text(
+        Text(
           'BAHASA INGGRIS',
           style: TextStyle(
-            color: muted,
+            color: colors.muted,
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.5,
@@ -1702,8 +1743,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         Text(
           word.word,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: ink,
+          style: TextStyle(
+            color: colors.ink,
             fontSize: 25,
             fontWeight: FontWeight.w800,
             height: 1.25,
@@ -1729,7 +1770,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             ),
           ),
           style: TextButton.styleFrom(
-            foregroundColor: primary,
+            foregroundColor: colors.primary,
           ),
         ),
       ],
@@ -1748,25 +1789,25 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       width: double.infinity,
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0F3FF),
+        color: colors.selected,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.format_quote_rounded,
-                color: primary,
+                color: colors.primary,
                 size: 20,
               ),
-              SizedBox(width: 7),
+              const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   'CONTOH KALIMAT',
                   style: TextStyle(
-                    color: primary,
+                    color: colors.primary,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.4,
@@ -1779,8 +1820,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           if (word.exampleEnglish.trim().isNotEmpty)
             Text(
               word.exampleEnglish,
-              style: const TextStyle(
-                color: ink,
+              style: TextStyle(
+                color: colors.ink,
                 fontSize: 14,
                 height: 1.45,
               ),
@@ -1790,8 +1831,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               const SizedBox(height: 6),
             Text(
               word.exampleIndonesia,
-              style: const TextStyle(
-                color: muted,
+              style: TextStyle(
+                color: colors.muted,
                 fontSize: 13,
                 height: 1.45,
               ),
@@ -1824,9 +1865,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               ),
             ),
             style: OutlinedButton.styleFrom(
-              foregroundColor: primary,
-              side: const BorderSide(
-                color: border,
+              foregroundColor: colors.primary,
+              side: BorderSide(
+                color: colors.border,
               ),
               padding: const EdgeInsets.symmetric(
                 horizontal: 5,
@@ -1843,9 +1884,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           child: OutlinedButton(
             onPressed: _saving ? null : _nextCard,
             style: OutlinedButton.styleFrom(
-              foregroundColor: primary,
-              side: const BorderSide(
-                color: border,
+              foregroundColor: colors.primary,
+              side: BorderSide(
+                color: colors.border,
               ),
               padding: const EdgeInsets.symmetric(
                 horizontal: 5,
@@ -1975,23 +2016,23 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           vertical: 15,
         ),
         decoration: BoxDecoration(
-          color: const Color(0xFFE9EEFF),
+          color: colors.selected,
           borderRadius: BorderRadius.circular(18),
         ),
-        child: const Row(
+        child: Row(
           children: [
             Icon(
               Icons.lightbulb_outline_rounded,
-              color: primary,
+              color: colors.primary,
               size: 24,
             ),
-            SizedBox(width: 12),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 'Lihat jawaban terlebih dahulu '
                 'untuk menilai penguasaan kata.',
                 style: TextStyle(
-                  color: primary,
+                  color: colors.primary,
                   fontSize: 12,
                   height: 1.45,
                 ),
@@ -2004,22 +2045,22 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     return Column(
       children: [
-        const Text(
+        Text(
           'Seberapa kamu ingat kata ini?',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: muted,
+            color: colors.muted,
             fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
         ),
         const SizedBox(height: 13),
         if (_saving)
-          const SizedBox(
+          SizedBox(
             height: 81,
             child: Center(
               child: CircularProgressIndicator(
-                color: primary,
+                color: colors.primary,
                 strokeWidth: 2.5,
               ),
             ),
@@ -2027,28 +2068,45 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         else
           Row(
             children: [
+              // ==============================
+              // LAGI - ULANGI KARTU
+              // ==============================
+
               _answerButton(
                 title: 'Lagi',
                 subtitle: 'Ulangi',
-                fill: const Color(0xFFFFE8ED),
-                textColor: red,
+                fill: colors.errorBackground,
+                textColor: colors.error,
                 result: WordLevel.review,
                 repeatImmediately: true,
               ),
+
               const SizedBox(width: 10),
+
+              // ==============================
+              // SULIT - PERLU REVIEW
+              // ==============================
+
               _answerButton(
                 title: 'Sulit',
                 subtitle: 'Perlu review',
-                fill: const Color(0xFFFFF0DA),
-                textColor: const Color(0xFFD67A00),
+                fill: colors.warningBackground,
+                textColor: colors.warning,
                 result: WordLevel.review,
               ),
+
               const SizedBox(width: 10),
+
+              // ==============================
+              // HAFAL - DIKUASAI
+              // ==============================
+
               _answerButton(
                 title: 'Hafal',
                 subtitle: 'Dikuasai',
-                fill: green,
-                textColor: Colors.white,
+                fill: colors.success,
+                textColor:
+                    context.isDarkMode ? colors.background : colors.white,
                 result: WordLevel.mastered,
               ),
             ],
@@ -2087,11 +2145,11 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         8,
         8,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: colors.surface,
         border: Border(
           top: BorderSide(
-            color: border,
+            color: colors.border,
           ),
         ),
       ),
@@ -2122,16 +2180,12 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                       width: 51,
                       height: 35,
                       decoration: BoxDecoration(
-                        color: active
-                            ? const Color(
-                                0xFFE9EEFF,
-                              )
-                            : Colors.transparent,
+                        color: active ? colors.selected : colors.transparent,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Icon(
                         icons[index],
-                        color: active ? primary : muted,
+                        color: active ? colors.primary : colors.muted,
                         size: 23,
                       ),
                     ),
@@ -2141,7 +2195,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                       child: Text(
                         labels[index],
                         style: TextStyle(
-                          color: active ? primary : muted,
+                          color: active ? colors.primary : colors.muted,
                           fontSize: 11,
                           fontWeight:
                               active ? FontWeight.w800 : FontWeight.w500,
@@ -2248,23 +2302,25 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        backgroundColor: background,
+        backgroundColor: colors.background,
         body: SafeArea(
           child: Column(
             children: [
               Expanded(
                 child: _loading
-                    ? const Center(
+                    ? Center(
                         child: CircularProgressIndicator(
-                          color: primary,
+                          color: colors.primary,
                           strokeWidth: 2.5,
                         ),
                       )
                     : _buildContent(),
               ),
 
-              // Jangan menampilkan
-              // bottom navigation ganda.
+              // ==================================
+              // PENCEGAHAN NAVIGASI GANDA
+              // ==================================
+
               if (!embedded) _buildBottomNavigation(),
             ],
           ),

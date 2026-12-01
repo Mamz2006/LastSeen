@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import '../nav.dart';
 import '../services/learning_store.dart';
 import '../services/settings_store.dart';
+import '../theme/theme_extensions.dart';
 
 // ==================================================
 // LASTSEEN - HASIL SCAN
@@ -47,12 +48,7 @@ class S05OcrReview extends StatefulWidget {
 
 class _S05OcrReviewState extends State<S05OcrReview>
     with WidgetsBindingObserver {
-  static const Color primary = Color(0xFF4664F2);
-  static const Color purple = Color(0xFF704CF7);
-  static const Color navy = Color(0xFF171B34);
-  static const Color muted = Color(0xFF8791AC);
-  static const Color background = Color(0xFFF5F7FD);
-  static const Color border = Color(0xFFE1E7F4);
+  AppThemeColors get colors => context.appColors;
 
   final FlutterTts _tts = FlutterTts();
 
@@ -439,14 +435,12 @@ class _S05OcrReviewState extends State<S05OcrReview>
   }) {
     return Material(
       shape: const CircleBorder(),
-      color: white
-          ? Colors.white.withValues(alpha: 0.18)
-          : const Color(0xFFF0F3FB),
+      color: white ? Colors.white.withValues(alpha: 0.18) : colors.selected,
       child: IconButton(
         onPressed: onPressed,
         icon: Icon(
           icon,
-          color: white ? Colors.white : primary,
+          color: white ? Colors.white : colors.primary,
           size: 22,
         ),
       ),
@@ -461,40 +455,40 @@ class _S05OcrReviewState extends State<S05OcrReview>
     return Row(
       children: [
         Material(
-          color: Colors.white,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(18),
           child: InkWell(
             onTap: _saving ? null : _goBack,
             borderRadius: BorderRadius.circular(18),
-            child: const SizedBox(
+            child: SizedBox(
               width: 49,
               height: 49,
               child: Icon(
                 Icons.arrow_back_ios_new_rounded,
-                color: navy,
+                color: colors.ink,
                 size: 22,
               ),
             ),
           ),
         ),
         const SizedBox(width: 14),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'Hasil Terjemahan',
                 style: TextStyle(
-                  color: navy,
+                  color: colors.ink,
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 'Dari hasil scan kamera',
                 style: TextStyle(
-                  color: muted,
+                  color: colors.muted,
                   fontSize: 13,
                 ),
               ),
@@ -575,7 +569,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                 width: 230,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F3FB),
+                  color: colors.surface,
                   borderRadius: BorderRadius.circular(18),
                 ),
                 child: Text(
@@ -584,8 +578,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
                       : _originalText,
                   maxLines: 5,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF29335D),
+                  style: TextStyle(
+                    color: colors.ink,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
@@ -608,8 +602,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
               right: 14,
               child: _photoLabel(
                 title: 'Terbaca',
-                color: const Color(0xFFDEF8E9),
-                textColor: const Color(0xFF148F62),
+                color: colors.successBackground,
+                textColor: colors.success,
                 icon: Icons.check_rounded,
               ),
             ),
@@ -634,9 +628,9 @@ class _S05OcrReviewState extends State<S05OcrReview>
     return Container(
       height: 59,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
@@ -644,8 +638,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
             child: Center(
               child: Text(
                 _sourceLanguage,
-                style: const TextStyle(
-                  color: navy,
+                style: TextStyle(
+                  color: colors.ink,
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                 ),
@@ -656,11 +650,11 @@ class _S05OcrReviewState extends State<S05OcrReview>
             tooltip: 'Arah bahasa',
             onPressed: _saving || !_ready ? null : _toggleLanguageDirection,
             style: IconButton.styleFrom(
-              backgroundColor: const Color(0xFFE9EEFF),
+              backgroundColor: colors.selected,
             ),
-            icon: const Icon(
+            icon: Icon(
               Icons.sync_alt_rounded,
-              color: primary,
+              color: colors.primary,
               size: 25,
             ),
           ),
@@ -668,8 +662,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
             child: Center(
               child: Text(
                 _targetLanguage,
-                style: const TextStyle(
-                  color: navy,
+                style: TextStyle(
+                  color: colors.ink,
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                 ),
@@ -690,9 +684,9 @@ class _S05OcrReviewState extends State<S05OcrReview>
       width: double.infinity,
       padding: const EdgeInsets.all(19),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(27),
-        border: Border.all(color: border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -703,8 +697,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
               children: [
                 Text(
                   _sourceLanguage.toUpperCase(),
-                  style: const TextStyle(
-                    color: muted,
+                  style: TextStyle(
+                    color: colors.muted,
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
                   ),
@@ -714,8 +708,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
                   _originalText.isEmpty
                       ? 'Tidak ada teks yang terbaca.'
                       : _originalText,
-                  style: const TextStyle(
-                    color: navy,
+                  style: TextStyle(
+                    color: colors.ink,
                     fontSize: 17,
                     fontWeight: FontWeight.w600,
                     height: 1.5,
@@ -754,15 +748,15 @@ class _S05OcrReviewState extends State<S05OcrReview>
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [primary, purple],
+        gradient: LinearGradient(
+          colors: [colors.brandPrimary, colors.brandSecondary],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(29),
         boxShadow: [
           BoxShadow(
-            color: primary.withValues(alpha: 0.20),
+            color: colors.brandPrimary.withValues(alpha: 0.20),
             blurRadius: 22,
             offset: const Offset(0, 11),
           ),
@@ -773,7 +767,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
         children: [
           Text(
             '✦  ${_targetLanguage.toUpperCase()}',
-            style: const TextStyle(
+            style: TextStyle(
               color: Color(0xFFE2E6FF),
               fontSize: 13,
               fontWeight: FontWeight.w800,
@@ -879,8 +873,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
       margin: const EdgeInsets.only(right: 10),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: border),
+        color: colors.surface,
+        border: Border.all(color: colors.border),
         borderRadius: BorderRadius.circular(23),
       ),
       child: Column(
@@ -894,13 +888,13 @@ class _S05OcrReviewState extends State<S05OcrReview>
               child: Container(
                 width: 30,
                 height: 30,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE9EEFF),
+                decoration: BoxDecoration(
+                  color: colors.selected,
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
                   saved ? Icons.check_rounded : Icons.add_rounded,
-                  color: primary,
+                  color: colors.primary,
                   size: 21,
                 ),
               ),
@@ -911,8 +905,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
             word,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: navy,
+            style: TextStyle(
+              color: colors.ink,
               fontSize: 19,
               fontWeight: FontWeight.w800,
             ),
@@ -922,8 +916,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
             meaning.isEmpty ? 'Arti belum tersedia' : meaning,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: muted,
+            style: TextStyle(
+              color: colors.muted,
               fontSize: 12,
               height: 1.4,
             ),
@@ -945,11 +939,11 @@ class _S05OcrReviewState extends State<S05OcrReview>
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'Kata yang bisa dipelajari',
                 style: TextStyle(
-                  color: navy,
+                  color: colors.ink,
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
                 ),
@@ -958,10 +952,10 @@ class _S05OcrReviewState extends State<S05OcrReview>
             TextButton(
               onPressed:
                   _saving || !_ready || words.isEmpty ? null : _saveAllWords,
-              child: const Text(
+              child: Text(
                 'Simpan semua',
                 style: TextStyle(
-                  color: primary,
+                  color: colors.primary,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -970,11 +964,11 @@ class _S05OcrReviewState extends State<S05OcrReview>
         ),
         const SizedBox(height: 10),
         if (words.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(12),
+          Padding(
+            padding: const EdgeInsets.all(12),
             child: Text(
               'Belum ada kosakata hasil scan.',
-              style: TextStyle(color: muted),
+              style: TextStyle(color: colors.muted),
             ),
           )
         else
@@ -1008,9 +1002,9 @@ class _S05OcrReviewState extends State<S05OcrReview>
             ),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, 59),
-              backgroundColor: Colors.white,
-              foregroundColor: navy,
-              side: const BorderSide(color: border),
+              backgroundColor: colors.surface,
+              foregroundColor: colors.ink,
+              side: BorderSide(color: colors.border),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(25),
               ),
@@ -1036,7 +1030,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
             style: ElevatedButton.styleFrom(
               minimumSize: const Size(0, 59),
               foregroundColor: Colors.white,
-              backgroundColor: primary,
+              backgroundColor: colors.brandPrimary,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(25),
               ),
@@ -1070,7 +1064,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
-      color: Colors.white,
+      color: colors.surface,
       child: Row(
         children: List.generate(5, (index) {
           final active = index == 1;
@@ -1090,13 +1084,12 @@ class _S05OcrReviewState extends State<S05OcrReview>
                     width: 48,
                     height: 34,
                     decoration: BoxDecoration(
-                      color:
-                          active ? const Color(0xFFE8EDFF) : Colors.transparent,
+                      color: active ? colors.selected : Colors.transparent,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Icon(
                       icons[index],
-                      color: active ? primary : muted,
+                      color: active ? colors.primary : colors.muted,
                       size: 22,
                     ),
                   ),
@@ -1105,7 +1098,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                     child: Text(
                       labels[index],
                       style: TextStyle(
-                        color: active ? primary : muted,
+                        color: active ? colors.primary : colors.muted,
                         fontSize: 10,
                         fontWeight: active ? FontWeight.w800 : FontWeight.w500,
                       ),
@@ -1131,7 +1124,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        backgroundColor: background,
+        backgroundColor: colors.background,
         body: SafeArea(
           child: Column(
             children: [

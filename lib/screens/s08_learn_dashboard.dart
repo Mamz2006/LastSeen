@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../nav.dart';
 import '../services/learning_store.dart';
+import '../theme/theme_extensions.dart';
+
 import 's09_quiz_setup.dart';
 import 's12_vocabulary_review.dart';
 
 // ===============================================
 // LASTSEEN - SMART LEARNING
 // Target dipilih satu kali oleh pengguna.
+// Mendukung sistem tema terpusat.
 // ===============================================
 
 class S08LearnDashboard extends StatefulWidget {
@@ -19,15 +22,11 @@ class S08LearnDashboard extends StatefulWidget {
 
 class _S08LearnDashboardState extends State<S08LearnDashboard>
     with WidgetsBindingObserver {
-  static const Color primary = Color(0xFF4664F2);
-  static const Color purple = Color(0xFF704CF7);
-  static const Color ink = Color(0xFF171C31);
-  static const Color muted = Color(0xFF8791AC);
-  static const Color background = Color(0xFFF5F7FD);
-  static const Color border = Color(0xFFE3E8F5);
-  static const Color orange = Color(0xFFEC8C00);
-  static const Color green = Color(0xFF15A879);
-  static const Color cyan = Color(0xFF12A4B7);
+  // ===========================================
+  // SISTEM TEMA TERPUSAT
+  // ===========================================
+
+  AppThemeColors get colors => context.appColors;
 
   LearningSnapshot? _data;
 
@@ -44,7 +43,9 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
   @override
   void initState() {
     super.initState();
+
     WidgetsBinding.instance.addObserver(this);
+
     _reload();
   }
 
@@ -79,6 +80,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+
     super.dispose();
   }
 
@@ -152,6 +154,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
 
     // Jika target sudah tersimpan,
     // tidak tampilkan pilihan lagi.
+
     final existing = await LearningStore.getDailyGoal();
 
     if (!mounted) return;
@@ -184,6 +187,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
     final existing = await LearningStore.getDailyGoal();
 
     if (existing != null) return true;
+
     if (!mounted) return false;
 
     await _chooseGoal();
@@ -201,6 +205,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
     int initialFilter = 0,
   }) async {
     if (!await _ensureGoal()) return;
+
     if (!mounted) return;
 
     await Navigator.of(context).push(
@@ -218,6 +223,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
 
   Future<void> _openQuiz() async {
     if (!await _ensureGoal()) return;
+
     if (!mounted) return;
 
     await Navigator.of(context).push(
@@ -243,27 +249,33 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'Smart Learning',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: ink,
+                  color: colors.ink,
                   fontSize: 27,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.9,
                 ),
               ),
             ),
+
             const SizedBox(width: 8),
+
+            // =================================
+            // STREAK BELAJAR
+            // =================================
+
             Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 13,
                 vertical: 9,
               ),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFF1D6),
+                color: colors.warningBackground,
                 borderRadius: BorderRadius.circular(30),
               ),
               child: Row(
@@ -291,8 +303,8 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   const SizedBox(width: 5),
                   Text(
                     '$streak hari',
-                    style: const TextStyle(
-                      color: Color(0xFFFF9600),
+                    style: TextStyle(
+                      color: colors.warning,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -303,10 +315,10 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
           ],
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Latihan yang mengikuti progres belajarmu.',
           style: TextStyle(
-            color: muted,
+            color: colors.muted,
             fontSize: 13,
           ),
         ),
@@ -320,6 +332,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
 
   Widget _buildCircularProgress() {
     final progress = _data?.progress ?? 0.0;
+
     final percentage = (progress * 100).round();
 
     return SizedBox(
@@ -333,9 +346,11 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
               value: progress,
               strokeWidth: 8,
               strokeCap: StrokeCap.round,
-              backgroundColor: Colors.white.withValues(alpha: 0.22),
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                Colors.white,
+              backgroundColor: colors.white.withValues(
+                alpha: 0.22,
+              ),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                colors.white,
               ),
             ),
           ),
@@ -344,8 +359,8 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
             children: [
               Text(
                 '$percentage%',
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: colors.white,
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
                   height: 1,
@@ -390,19 +405,17 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF4265F0),
-            Color(0xFF5654F2),
-            Color(0xFF7448F8),
-          ],
-        ),
+        // Gradient utama LastSeen tetap sama.
+
+        gradient: colors.primaryGradient,
+
         borderRadius: BorderRadius.circular(28),
+
         boxShadow: [
           BoxShadow(
-            color: primary.withValues(alpha: 0.22),
+            color: colors.brandPrimary.withValues(
+              alpha: 0.22,
+            ),
             blurRadius: 25,
             offset: const Offset(0, 12),
           ),
@@ -410,6 +423,10 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
       ),
       child: Stack(
         children: [
+          // =================================
+          // DEKORASI LINGKARAN ATAS
+          // =================================
+
           Positioned(
             top: -105,
             right: -80,
@@ -417,11 +434,18 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
               width: 240,
               height: 240,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.10),
+                color: colors.white.withValues(
+                  alpha: 0.10,
+                ),
                 shape: BoxShape.circle,
               ),
             ),
           ),
+
+          // =================================
+          // DEKORASI LINGKARAN BAWAH
+          // =================================
+
           Positioned(
             bottom: -130,
             left: -90,
@@ -429,11 +453,14 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
               width: 220,
               height: 220,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.06),
+                color: colors.white.withValues(
+                  alpha: 0.06,
+                ),
                 shape: BoxShape.circle,
               ),
             ),
           ),
+
           Padding(
             padding: const EdgeInsets.all(22),
             child: Column(
@@ -458,15 +485,17 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                     ),
                   ],
                 ),
+
                 const SizedBox(height: 19),
+
                 Row(
                   children: [
                     Expanded(
                       child: goal == null
-                          ? const Text(
+                          ? Text(
                               'Belum ditentukan',
                               style: TextStyle(
-                                color: Colors.white,
+                                color: colors.white,
                                 fontSize: 22,
                                 fontWeight: FontWeight.w800,
                               ),
@@ -479,8 +508,8 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                                 children: [
                                   Text(
                                     '$today',
-                                    style: const TextStyle(
-                                      color: Colors.white,
+                                    style: TextStyle(
+                                      color: colors.white,
                                       fontSize: 51,
                                       fontWeight: FontWeight.w900,
                                       height: 1,
@@ -507,7 +536,9 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                     _buildCircularProgress(),
                   ],
                 ),
+
                 const SizedBox(height: 13),
+
                 Text(
                   motivation,
                   style: const TextStyle(
@@ -516,9 +547,18 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                     height: 1.45,
                   ),
                 ),
+
                 const SizedBox(height: 22),
+
+                // =================================
+                // TOMBOL LANJUT BELAJAR
+                // =================================
+                // Tetap putih karena berada di atas
+                // kartu gradient utama LastSeen.
+                // =================================
+
                 Material(
-                  color: Colors.white,
+                  color: colors.white,
                   borderRadius: BorderRadius.circular(30),
                   child: InkWell(
                     onTap: goal == null ? _chooseGoal : () => _openFlashcards(),
@@ -535,16 +575,16 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                             goal == null
                                 ? 'Pilih target belajar'
                                 : 'Lanjut belajar',
-                            style: const TextStyle(
-                              color: primary,
+                            style: TextStyle(
+                              color: colors.brandPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                           const SizedBox(width: 16),
-                          const Icon(
+                          Icon(
                             Icons.arrow_forward_rounded,
-                            color: primary,
+                            color: colors.brandPrimary,
                             size: 21,
                           ),
                         ],
@@ -574,18 +614,20 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
   }) {
     return Expanded(
       child: Material(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(23),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(23),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 122),
+            constraints: const BoxConstraints(
+              minHeight: 122,
+            ),
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(23),
               border: Border.all(
-                color: border,
+                color: colors.border,
                 width: 1.2,
               ),
             ),
@@ -608,8 +650,8 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                 const SizedBox(height: 9),
                 Text(
                   '$count',
-                  style: const TextStyle(
-                    color: ink,
+                  style: TextStyle(
+                    color: colors.ink,
                     fontSize: 27,
                     fontWeight: FontWeight.w900,
                   ),
@@ -619,8 +661,8 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   fit: BoxFit.scaleDown,
                   child: Text(
                     label,
-                    style: const TextStyle(
-                      color: muted,
+                    style: TextStyle(
+                      color: colors.muted,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -637,31 +679,51 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
   Widget _buildStats() {
     return Row(
       children: [
+        // =================================
+        // KOSAKATA DISIMPAN
+        // =================================
+
         _statCard(
           icon: Icons.bookmark_border_rounded,
           count: _data?.savedCount ?? 0,
           label: 'Disimpan',
-          accent: primary,
-          iconBackground: const Color(0xFFE9EEFF),
+          accent: colors.primary,
+          iconBackground: colors.selected,
           onTap: () => _openFlashcards(),
         ),
+
         const SizedBox(width: 10),
+
+        // =================================
+        // KOSAKATA DIKUASAI
+        // =================================
+
         _statCard(
           icon: Icons.check_circle_outline_rounded,
           count: _data?.masteredCount ?? 0,
           label: 'Dikuasai',
-          accent: green,
-          iconBackground: const Color(0xFFDDF7EB),
-          onTap: () => _openFlashcards(initialFilter: 2),
+          accent: colors.success,
+          iconBackground: colors.successBackground,
+          onTap: () => _openFlashcards(
+            initialFilter: 2,
+          ),
         ),
+
         const SizedBox(width: 10),
+
+        // =================================
+        // KOSAKATA REVIEW
+        // =================================
+
         _statCard(
           icon: Icons.refresh_rounded,
           count: _data?.reviewCount ?? 0,
           label: 'Review',
-          accent: orange,
-          iconBackground: const Color(0xFFFFEFD7),
-          onTap: () => _openFlashcards(initialFilter: 1),
+          accent: colors.warning,
+          iconBackground: colors.warningBackground,
+          onTap: () => _openFlashcards(
+            initialFilter: 1,
+          ),
         ),
       ],
     );
@@ -681,7 +743,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
     bool priority = false,
   }) {
     return Material(
-      color: Colors.white,
+      color: colors.surface,
       borderRadius: BorderRadius.circular(24),
       child: InkWell(
         onTap: onTap,
@@ -694,12 +756,16 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: border,
+              color: colors.border,
               width: 1.2,
             ),
           ),
           child: Row(
             children: [
+              // =================================
+              // IKON REKOMENDASI
+              // =================================
+
               Container(
                 width: 52,
                 height: 52,
@@ -713,7 +779,9 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   size: 27,
                 ),
               ),
+
               const SizedBox(width: 14),
+
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -725,12 +793,17 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                       children: [
                         Text(
                           title,
-                          style: const TextStyle(
-                            color: ink,
+                          style: TextStyle(
+                            color: colors.ink,
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
+
+                        // =================================
+                        // LABEL PRIORITAS REVIEW
+                        // =================================
+
                         if (priority)
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -738,13 +811,13 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                               vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFFEFD5),
+                              color: colors.warningBackground,
                               borderRadius: BorderRadius.circular(20),
                             ),
-                            child: const Text(
+                            child: Text(
                               'Prioritas',
                               style: TextStyle(
-                                color: Color(0xFFC77900),
+                                color: colors.warning,
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -757,8 +830,8 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                       subtitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: muted,
+                      style: TextStyle(
+                        color: colors.muted,
                         fontSize: 12,
                         height: 1.4,
                       ),
@@ -766,13 +839,15 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   ],
                 ),
               ),
+
               const SizedBox(width: 8),
-              const CircleAvatar(
+
+              CircleAvatar(
                 radius: 18,
-                backgroundColor: Color(0xFFF0F2FA),
+                backgroundColor: colors.background,
                 child: Icon(
                   Icons.chevron_right_rounded,
-                  color: muted,
+                  color: colors.muted,
                 ),
               ),
             ],
@@ -793,15 +868,17 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: colors.transparent,
       builder: (sheetContext) {
+        final sheetColors = sheetContext.appColors;
+
         return SafeArea(
           top: false,
           child: Container(
             padding: const EdgeInsets.all(24),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(
+            decoration: BoxDecoration(
+              color: sheetColors.surface,
+              borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(30),
               ),
             ),
@@ -809,10 +886,10 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Learning Progress',
                   style: TextStyle(
-                    color: ink,
+                    color: sheetColors.ink,
                     fontSize: 23,
                     fontWeight: FontWeight.w800,
                   ),
@@ -822,7 +899,9 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   data.dailyGoal == null
                       ? 'Target belum dipilih'
                       : 'Target: ${data.learnedToday}/${data.dailyGoal} kata',
-                  style: const TextStyle(color: muted),
+                  style: TextStyle(
+                    color: sheetColors.muted,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 ClipRRect(
@@ -830,25 +909,37 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   child: LinearProgressIndicator(
                     value: data.progress,
                     minHeight: 9,
-                    backgroundColor: const Color(0xFFE2E7F3),
-                    color: primary,
+                    backgroundColor: sheetColors.border,
+                    color: sheetColors.primary,
                   ),
                 ),
                 const SizedBox(height: 22),
                 Text(
                   'Disimpan: ${data.savedCount} kata',
+                  style: TextStyle(
+                    color: sheetColors.ink,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Text(
                   'Dikuasai: ${data.masteredCount} kata',
+                  style: TextStyle(
+                    color: sheetColors.ink,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Text(
                   'Perlu review: ${data.reviewCount} kata',
+                  style: TextStyle(
+                    color: sheetColors.ink,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Text(
                   'Streak: ${data.streakDays} hari',
+                  style: TextStyle(
+                    color: sheetColors.ink,
+                  ),
                 ),
               ],
             ),
@@ -875,14 +966,16 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
         borderRadius: BorderRadius.circular(30),
         boxShadow: [
           BoxShadow(
-            color: primary.withValues(alpha: 0.25),
+            color: colors.brandPrimary.withValues(
+              alpha: 0.25,
+            ),
             blurRadius: 20,
             offset: const Offset(0, 9),
           ),
         ],
       ),
       child: Material(
-        color: Colors.transparent,
+        color: colors.transparent,
         borderRadius: BorderRadius.circular(30),
         child: InkWell(
           onTap: _openQuiz,
@@ -936,11 +1029,18 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
     ];
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(
+        8,
+        9,
+        8,
+        8,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
         border: Border(
-          top: BorderSide(color: border),
+          top: BorderSide(
+            color: colors.border,
+          ),
         ),
       ),
       child: Row(
@@ -949,7 +1049,10 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
 
           return Expanded(
             child: InkWell(
-              onTap: () => openTab(context, index),
+              onTap: () => openTab(
+                context,
+                index,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -957,13 +1060,12 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                     width: 51,
                     height: 35,
                     decoration: BoxDecoration(
-                      color:
-                          active ? const Color(0xFFE9EEFF) : Colors.transparent,
+                      color: active ? colors.selected : colors.transparent,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Icon(
                       icons[index],
-                      color: active ? primary : muted,
+                      color: active ? colors.primary : colors.muted,
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -971,7 +1073,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                     child: Text(
                       labels[index],
                       style: TextStyle(
-                        color: active ? primary : muted,
+                        color: active ? colors.primary : colors.muted,
                         fontSize: 11,
                         fontWeight: active ? FontWeight.w800 : FontWeight.w500,
                       ),
@@ -993,20 +1095,30 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
   @override
   Widget build(BuildContext context) {
     final embedded = MainTabShell.isEmbedded(context);
+
     final reviewCount = _data?.reviewCount ?? 0;
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: colors.background,
       body: SafeArea(
         child: Column(
           children: [
             Expanded(
               child: _loading
-                  ? const Center(
+                  // =================================
+                  // LOADING DATA BELAJAR
+                  // =================================
+
+                  ? Center(
                       child: CircularProgressIndicator(
-                        color: primary,
+                        color: colors.primary,
                       ),
                     )
+
+                  // =================================
+                  // GAGAL MEMUAT DATA
+                  // =================================
+
                   : _data == null
                       ? Center(
                           child: TextButton(
@@ -1016,6 +1128,11 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                             ),
                           ),
                         )
+
+                      // =================================
+                      // SMART LEARNING DASHBOARD
+                      // =================================
+
                       : ListView(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(
@@ -1025,67 +1142,116 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                             25,
                           ),
                           children: [
+                            // HEADER
+
                             _buildHeader(),
+
                             const SizedBox(height: 22),
+
+                            // TARGET BELAJAR HARIAN
+
                             _buildDailyTarget(),
+
                             const SizedBox(height: 18),
+
+                            // STATISTIK BELAJAR
+
                             _buildStats(),
+
                             const SizedBox(height: 23),
-                            const Row(
+
+                            // =================================
+                            // REKOMENDASI ADAPTIF
+                            // =================================
+
+                            Row(
                               children: [
                                 Text(
                                   'Rekomendasi adaptif',
                                   style: TextStyle(
-                                    color: ink,
+                                    color: colors.ink,
                                     fontSize: 19,
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
-                                SizedBox(width: 8),
+                                const SizedBox(width: 8),
                                 Icon(
                                   Icons.auto_awesome_rounded,
-                                  color: purple,
+                                  color: colors.secondary,
                                   size: 20,
                                 ),
                               ],
                             ),
+
                             const SizedBox(height: 13),
+
+                            // =================================
+                            // REKOMENDASI REVIEW
+                            // =================================
+
                             _recommendation(
                               icon: Icons.refresh_rounded,
                               title: 'Review $reviewCount kata',
                               subtitle: reviewCount == 0
                                   ? 'Belum ada kata yang perlu diulang'
                                   : 'Kosakata yang perlu diulang',
-                              accent: orange,
-                              iconBackground: const Color(0xFFFFEFD6),
+                              accent: colors.warning,
+                              iconBackground: colors.warningBackground,
                               priority: reviewCount > 0,
                               onTap: () => _openFlashcards(
                                 initialFilter: 1,
                               ),
                             ),
+
                             const SizedBox(height: 12),
+
+                            // =================================
+                            // REKOMENDASI QUIZ
+                            // =================================
+
                             _recommendation(
                               icon: Icons.quiz_rounded,
                               title: 'Quiz dari Kamus/Phrasebook',
                               subtitle: 'Latihan kosakata dan frasa pilihanmu',
-                              accent: purple,
-                              iconBackground: const Color(0xFFF0E8FF),
+                              accent: colors.secondary,
+                              iconBackground: colors.infoBackground,
                               onTap: _openQuiz,
                             ),
+
                             const SizedBox(height: 12),
+
+                            // =================================
+                            // REKOMENDASI LEARNING PROGRESS
+                            // =================================
+
                             _recommendation(
                               icon: Icons.bar_chart_rounded,
                               title: 'Learning Progress',
                               subtitle: 'Pantau statistik dan kelemahan',
-                              accent: cyan,
-                              iconBackground: const Color(0xFFDFF5F7),
+                              accent: context.isDarkMode
+                                  ? const Color(0xFF66D9E8)
+                                  : const Color(0xFF12A4B7),
+                              iconBackground: context.isDarkMode
+                                  ? const Color(0xFF19363F)
+                                  : const Color(0xFFDFF5F7),
                               onTap: _showLearningProgress,
                             ),
+
                             const SizedBox(height: 20),
+
+                            // =================================
+                            // TOMBOL MULAI QUIZ
+                            // =================================
+
                             _buildQuizButton(),
                           ],
                         ),
             ),
+
+            // =================================
+            // PENCEGAHAN NAVIGASI GANDA
+            // =================================
+
             if (!embedded) _buildBottomNavigation(),
           ],
         ),

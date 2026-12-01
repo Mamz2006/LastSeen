@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
 
 import '../nav.dart';
+import '../theme/theme_extensions.dart';
 import '../services/settings_store.dart';
 import 's04b_camera_capture.dart';
 import 's05_ocr_review.dart';
@@ -35,13 +36,11 @@ class _S04SmartScanState extends State<S04SmartScan>
   // WARNA
   // ========================================
 
-  static const Color primary = Color(0xFF4361EE);
+  AppThemeColors get colors => context.appColors;
+
+  // Warna overlay kamera tetap kontras pada kedua tema.
   static const Color navy = Color(0xFF15192D);
-  static const Color background = Color(0xFFF8F9FD);
-  static const Color muted = Color(0xFF8089A1);
-  static const Color lightBlue = Color(0xFFE9EEFF);
   static const Color glassColor = Color(0xFF454B61);
-  static const Color borderGrey = Color(0xFFDDE3F0);
 
   // ========================================
   // CAMERA
@@ -893,12 +892,12 @@ class _S04SmartScanState extends State<S04SmartScan>
                 Expanded(
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: primary,
+                      activeTrackColor: colors.brandPrimary,
                       inactiveTrackColor: Colors.white.withValues(
                         alpha: 0.25,
                       ),
-                      thumbColor: primary,
-                      overlayColor: primary.withValues(
+                      thumbColor: colors.brandPrimary,
+                      overlayColor: colors.brandPrimary.withValues(
                         alpha: 0.15,
                       ),
                       trackHeight: 3.5,
@@ -1082,9 +1081,9 @@ class _S04SmartScanState extends State<S04SmartScan>
               22,
               28,
             ),
-            decoration: const BoxDecoration(
-              color: Color(0xFF191E32),
-              borderRadius: BorderRadius.vertical(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(28),
               ),
             ),
@@ -1097,25 +1096,25 @@ class _S04SmartScanState extends State<S04SmartScan>
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.white30,
+                      color: colors.border,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
                 ),
                 const SizedBox(height: 24),
-                const Text(
+                Text(
                   'Pilih bahasa pemindaian',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: colors.ink,
                     fontSize: 21,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Tentukan arah bahasa yang digunakan.',
                   style: TextStyle(
-                    color: Color(0xFFA6AEC8),
+                    color: colors.muted,
                     fontSize: 13,
                   ),
                 ),
@@ -1159,8 +1158,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     required VoidCallback onTap,
   }) {
     return Material(
-      color:
-          selected ? primary.withValues(alpha: 0.24) : const Color(0xFF2B3045),
+      color: selected ? colors.selected : colors.background,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
@@ -1173,7 +1171,7 @@ class _S04SmartScanState extends State<S04SmartScan>
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: selected ? const Color(0xFF8FA0FF) : Colors.white12,
+              color: selected ? colors.primary : colors.border,
             ),
           ),
           child: Row(
@@ -1181,17 +1179,17 @@ class _S04SmartScanState extends State<S04SmartScan>
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: colors.ink,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
               if (selected)
-                const Icon(
+                Icon(
                   Icons.check_circle_rounded,
-                  color: Color(0xFF91A1FF),
+                  color: colors.primary,
                 ),
             ],
           ),
@@ -2057,8 +2055,8 @@ class _S04SmartScanState extends State<S04SmartScan>
         color: navy,
         child: Center(
           child: _error == null
-              ? const CircularProgressIndicator(
-                  color: primary,
+              ? CircularProgressIndicator(
+                  color: colors.brandPrimary,
                   strokeWidth: 2.5,
                 )
               : Column(
@@ -2275,14 +2273,14 @@ class _S04SmartScanState extends State<S04SmartScan>
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
-                color: primary,
+                color: colors.primary,
                 width: 3,
               ),
             ),
             child: Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: primary,
+                color: colors.brandPrimary,
               ),
               child: _busy
                   ? const Padding(
@@ -2301,10 +2299,10 @@ class _S04SmartScanState extends State<S04SmartScan>
           ),
         ),
         const SizedBox(height: 7),
-        const Text(
+        Text(
           'Pindai',
           style: TextStyle(
-            color: primary,
+            color: colors.primary,
             fontWeight: FontWeight.w700,
             fontSize: 12,
           ),
@@ -2327,24 +2325,24 @@ class _S04SmartScanState extends State<S04SmartScan>
             width: 62,
             height: 62,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: colors.surface,
               border: Border.all(
-                color: borderGrey,
+                color: colors.border,
                 width: 1.3,
               ),
               borderRadius: BorderRadius.circular(18),
             ),
             child: Icon(
               icon,
-              color: onTap == null ? Colors.grey : primary,
+              color: onTap == null ? colors.inactive : colors.primary,
               size: 25,
             ),
           ),
           const SizedBox(height: 7),
           Text(
             label,
-            style: const TextStyle(
-              color: muted,
+            style: TextStyle(
+              color: colors.muted,
               fontSize: 12,
             ),
           ),
@@ -2381,11 +2379,11 @@ class _S04SmartScanState extends State<S04SmartScan>
         12,
         8,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: colors.surface,
         border: Border(
           top: BorderSide(
-            color: borderGrey,
+            color: colors.border,
           ),
         ),
       ),
@@ -2404,12 +2402,12 @@ class _S04SmartScanState extends State<S04SmartScan>
                     width: 51,
                     height: 35,
                     decoration: BoxDecoration(
-                      color: selected ? lightBlue : Colors.transparent,
+                      color: selected ? colors.selected : colors.transparent,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Icon(
                       icons[index],
-                      color: selected ? primary : const Color(0xFF9BA5BF),
+                      color: selected ? colors.primary : colors.inactive,
                       size: 22,
                     ),
                   ),
@@ -2419,7 +2417,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                     child: Text(
                       labels[index],
                       style: TextStyle(
-                        color: selected ? primary : muted,
+                        color: selected ? colors.primary : colors.muted,
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w500,
                         fontSize: 11,
@@ -2453,7 +2451,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     final embedded = MainTabShell.isEmbedded(context);
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: colors.background,
       body: SafeArea(
         child: Column(
           children: [

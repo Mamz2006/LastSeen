@@ -5,6 +5,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/services.dart';
 
 import '../nav.dart';
+import '../theme/theme_extensions.dart';
 import '../services/settings_store.dart';
 import '../services/learning_store.dart';
 import '../widgets/app_widgets.dart';
@@ -34,13 +35,8 @@ class S02TranslateHome extends StatefulWidget {
 
 class _S02TranslateHomeState extends State<S02TranslateHome>
     with WidgetsBindingObserver {
-  // WARNA APLIKASI
-  static const Color primary = Color(0xFF4361EE);
-  static const Color navy = Color(0xFF15192D);
-  static const Color muted = Color(0xFF8089A1);
-  static const Color background = Color(0xFFF8F9FD);
-  static const Color border = Color(0xFFDDE3F0);
-  static const Color lightBlue = Color(0xFFE9EEFF);
+  // WARNA DARI TEMA TERPUSAT
+  AppThemeColors get colors => context.appColors;
 
   late final TextEditingController _textController;
 
@@ -312,7 +308,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: colors.background,
       body: SafeArea(
         child: Column(
           children: [
@@ -332,10 +328,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
                       const SizedBox(height: 32),
 
-                      const Text(
+                      Text(
                         'Mau terjemahin apa hari ini?',
                         style: TextStyle(
-                          color: navy,
+                          color: colors.ink,
                           fontSize: 32,
                           height: 1.16,
                           letterSpacing: -0.7,
@@ -425,10 +421,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
           ),
         ),
         const SizedBox(width: 13),
-        const Text(
+        Text(
           'LastSeen',
           style: TextStyle(
-            color: navy,
+            color: colors.ink,
             fontSize: 20,
             fontWeight: FontWeight.w700,
           ),
@@ -493,6 +489,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   }) {
     return PopupMenuButton<String>(
       tooltip: 'Pilih bahasa $label',
+      color: colors.surface,
       initialValue: language,
       onSelected: onSelected,
       itemBuilder: (context) {
@@ -513,9 +510,9 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
           vertical: 13,
         ),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: colors.surface,
           border: Border.all(
-            color: const Color(0xFFD9DEEB),
+            color: colors.border,
             width: 1.4,
           ),
           borderRadius: BorderRadius.circular(17),
@@ -526,9 +523,9 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
           children: [
             Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
-                color: muted,
+                color: colors.muted,
               ),
             ),
             const SizedBox(height: 6),
@@ -540,18 +537,18 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                     language,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: navy,
+                      color: colors.ink,
                     ),
                   ),
                 ),
                 const SizedBox(width: 4),
-                const Icon(
+                Icon(
                   Icons.keyboard_arrow_down_rounded,
                   size: 20,
-                  color: muted,
+                  color: colors.muted,
                 ),
               ],
             ),
@@ -569,10 +566,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(25),
         border: Border.all(
-          color: border,
+          color: colors.border,
           width: 1.3,
         ),
       ),
@@ -582,17 +579,18 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             controller: _textController,
             minLines: 3,
             maxLines: 4,
-            style: const TextStyle(
-              color: navy,
+            style: TextStyle(
+              color: colors.ink,
               fontSize: 16,
               height: 1.5,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
+              filled: false,
               border: InputBorder.none,
               isDense: true,
               hintText: 'Tulis atau tempel teks yang ingin diterjemahkan...',
               hintStyle: TextStyle(
-                color: Color(0xFF99A2B8),
+                color: colors.muted,
                 fontSize: 16,
                 height: 1.5,
               ),
@@ -639,16 +637,16 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                       fit: BoxFit.scaleDown,
                       child: Text(
                         _translating ? 'Memproses' : 'Terjemahkan',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: primary,
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: const Color(0xFF9DACF4),
+                      backgroundColor: colors.brandPrimary,
+                      foregroundColor: colors.white,
+                      disabledBackgroundColor: colors.disabled,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
@@ -678,7 +676,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: const Color(0xFFF0F2FC),
+        color: colors.selected,
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),
@@ -688,7 +686,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             height: 43,
             child: Icon(
               icon,
-              color: primary,
+              color: colors.primary,
               size: 19,
             ),
           ),
@@ -705,16 +703,16 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: lightBlue,
+        color: colors.selected,
         borderRadius: BorderRadius.circular(21),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Hasil terjemahan',
             style: TextStyle(
-              color: muted,
+              color: colors.muted,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -722,8 +720,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
           const SizedBox(height: 8),
           Text(
             _result,
-            style: const TextStyle(
-              color: primary,
+            style: TextStyle(
+              color: colors.primary,
               fontSize: 18,
               fontWeight: FontWeight.w700,
               height: 1.4,
@@ -734,8 +732,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             children: [
               IconButton.filled(
                 style: IconButton.styleFrom(
-                  backgroundColor: primary,
-                  foregroundColor: Colors.white,
+                  backgroundColor: colors.brandPrimary,
+                  foregroundColor: colors.white,
                 ),
                 onPressed: _toggleAudio,
                 icon: Icon(
@@ -753,7 +751,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                   _saved
                       ? Icons.bookmark_rounded
                       : Icons.bookmark_border_rounded,
-                  color: primary,
+                  color: colors.primary,
                 ),
               ),
               const Spacer(),
@@ -771,7 +769,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 ),
                 label: const Text('Coba Quiz'),
                 style: TextButton.styleFrom(
-                  foregroundColor: primary,
+                  foregroundColor: colors.primary,
                 ),
               ),
             ],
@@ -827,7 +825,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     required VoidCallback onTap,
   }) {
     return Material(
-      color: dark ? navy : lightBlue,
+      color: dark ? AppThemeColors.dark.surface : colors.selected,
       borderRadius: BorderRadius.circular(25),
       child: InkWell(
         onTap: onTap,
@@ -842,12 +840,12 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 width: 45,
                 height: 45,
                 decoration: BoxDecoration(
-                  color: dark ? primary : Colors.white,
+                  color: dark ? colors.brandPrimary : colors.surface,
                   borderRadius: BorderRadius.circular(15),
                 ),
                 child: Icon(
                   icon,
-                  color: dark ? Colors.white : primary,
+                  color: dark ? colors.white : colors.primary,
                   size: 24,
                 ),
               ),
@@ -855,7 +853,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               Text(
                 title,
                 style: TextStyle(
-                  color: dark ? Colors.white : navy,
+                  color: dark ? colors.white : colors.ink,
                   fontSize: 19,
                   fontWeight: FontWeight.w700,
                 ),
@@ -866,8 +864,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color:
-                      dark ? const Color(0xFFADB6CE) : const Color(0xFF66749B),
+                  color: dark ? AppThemeColors.dark.muted : colors.muted,
                   fontSize: 12,
                 ),
               ),
@@ -887,10 +884,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       children: [
         Row(
           children: [
-            const Text(
+            Text(
               'Terakhir',
               style: TextStyle(
-                color: navy,
+                color: colors.ink,
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
               ),
@@ -898,10 +895,10 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             const Spacer(),
             TextButton(
               onPressed: _showHistory,
-              child: const Text(
+              child: Text(
                 'Lihat semua',
                 style: TextStyle(
-                  color: primary,
+                  color: colors.primary,
                   fontSize: 14,
                 ),
               ),
@@ -916,20 +913,20 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             vertical: 8,
           ),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.surface,
             borderRadius: BorderRadius.circular(23),
             border: Border.all(
-              color: border,
+              color: colors.border,
               width: 1.3,
             ),
           ),
           child: Column(
             children: [
               if (_history.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 17),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 17),
                   child: Text('Belum ada riwayat terjemahan.',
-                      style: TextStyle(color: muted)),
+                      style: TextStyle(color: colors.muted)),
                 )
               else
                 for (final entry in _history.take(2)) _recentItem(entry),
@@ -969,8 +966,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             children: [
               Text(
                 original,
-                style: const TextStyle(
-                  color: navy,
+                style: TextStyle(
+                  color: colors.ink,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
                 ),
@@ -978,8 +975,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               const SizedBox(height: 4),
               Text(
                 translation,
-                style: const TextStyle(
-                  color: muted,
+                style: TextStyle(
+                  color: colors.muted,
                   fontSize: 14,
                 ),
               ),
@@ -996,15 +993,17 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: colors.surface,
       builder: (sheetContext) => SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.all(24),
           children: [
-            const Text('Riwayat terjemahan',
+            Text('Riwayat terjemahan',
                 style: TextStyle(
-                    color: navy, fontSize: 21, fontWeight: FontWeight.w700)),
+                    color: colors.ink,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
             if (_history.isEmpty) const Text('Belum ada riwayat terjemahan.'),
             for (final entry in _history)
@@ -1044,11 +1043,11 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
         12,
         8,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: colors.surface,
         border: Border(
           top: BorderSide(
-            color: border,
+            color: colors.border,
             width: 1,
           ),
         ),
@@ -1071,12 +1070,12 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                     height: 35,
                     width: 51,
                     decoration: BoxDecoration(
-                      color: selected ? lightBlue : Colors.transparent,
+                      color: selected ? colors.selected : colors.transparent,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Icon(
                       icons[index],
-                      color: selected ? primary : const Color(0xFF9BA5BF),
+                      color: selected ? colors.primary : colors.inactive,
                       size: 22,
                     ),
                   ),
@@ -1086,7 +1085,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                     child: Text(
                       labels[index],
                       style: TextStyle(
-                        color: selected ? primary : muted,
+                        color: selected ? colors.primary : colors.muted,
                         fontSize: 11,
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w500,

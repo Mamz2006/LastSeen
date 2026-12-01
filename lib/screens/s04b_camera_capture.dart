@@ -8,6 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
+import '../theme/app_colors.dart';
+import '../theme/theme_extensions.dart';
+
 // LASTSEEN - FULLSCREEN CAMERA
 // MINI GLASS ZOOM + SAFE CAMERA EXIT + OCR CROP
 
@@ -27,7 +30,8 @@ enum _FrameCorner {
 
 class _S04BCameraCaptureState extends State<S04BCameraCapture> {
   // WARNA
-  static const Color primary = Color(0xFF4361EE);
+  static const Color primary = AppColors.primary;
+  AppThemeColors get colors => context.appColors;
   static const Color navy = Color(0xFF15192D);
   static const Color glassColor = Color(0xFF454B61);
 
@@ -465,6 +469,7 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       context: context,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
+        final colors = sheetContext.appColors;
         return SafeArea(
           top: false,
           child: Container(
@@ -474,9 +479,9 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
               22,
               28,
             ),
-            decoration: const BoxDecoration(
-              color: Color(0xFF191E32),
-              borderRadius: BorderRadius.vertical(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(28),
               ),
             ),
@@ -489,25 +494,25 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.white30,
+                      color: colors.border,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
                 ),
                 const SizedBox(height: 24),
-                const Text(
+                Text(
                   'Pilih bahasa pemindaian',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: colors.ink,
                     fontSize: 21,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Tentukan arah bahasa yang digunakan.',
                   style: TextStyle(
-                    color: Color(0xFFA6AEC8),
+                    color: colors.muted,
                     fontSize: 13,
                   ),
                 ),
@@ -551,8 +556,7 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
     required VoidCallback onTap,
   }) {
     return Material(
-      color:
-          selected ? primary.withValues(alpha: 0.24) : const Color(0xFF2B3045),
+      color: selected ? colors.selected : colors.background,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
@@ -565,7 +569,7 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: selected ? const Color(0xFF8FA0FF) : Colors.white12,
+              color: selected ? colors.primary : colors.border,
             ),
           ),
           child: Row(
@@ -573,17 +577,17 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: colors.ink,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
               if (selected)
-                const Icon(
+                Icon(
                   Icons.check_circle_rounded,
-                  color: Color(0xFF91A1FF),
+                  color: colors.primary,
                   size: 23,
                 ),
             ],
@@ -1549,14 +1553,14 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
                         width: double.infinity,
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFBC4057),
+                          color: colors.errorBackground,
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
                           _error!,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: colors.error,
                             fontSize: 13,
                           ),
                         ),

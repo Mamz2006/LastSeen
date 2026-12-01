@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+
 import '../nav.dart';
+import '../theme/theme_extensions.dart';
 
 // ==========================================
 // BOTTOM NAVIGATION LASTSEEN
+// ==========================================
+// Menggunakan sistem tema terpusat.
+// Mendukung Light Mode dan Dark Mode.
 // ==========================================
 
 class BottomNav extends StatelessWidget {
@@ -14,14 +19,6 @@ class BottomNav extends StatelessWidget {
 
   final int currentIndex;
   final ValueChanged<int> onChanged;
-
-  // ==========================================
-  // WARNA NAVIGASI
-  // ==========================================
-
-  static const Color primary = Color(0xFF4361EE);
-  static const Color inactive = Color(0xFF9BA5BF);
-  static const Color activeBackground = Color(0xFFE9EEFF);
 
   // ==========================================
   // IKON NAVIGASI
@@ -58,21 +55,21 @@ class BottomNav extends StatelessWidget {
     }
 
     // ======================================
-    // LIGHT MODE & DARK MODE
+    // SISTEM TEMA TERPUSAT
+    // ======================================
+    //
+    // Seluruh warna diambil dari folder theme.
+    // Otomatis mengikuti tema yang aktif.
     // ======================================
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = context.appColors;
 
-    final barBg = isDark ? const Color(0xFF161B2E) : Colors.white;
+    final barBg = colors.surface;
+    final barBorder = colors.border;
 
-    final barBorder =
-        isDark ? const Color(0xFF28304A) : const Color(0xFFE7EAF2);
-
-    final activeBg = isDark ? const Color(0xFF242D52) : activeBackground;
-
-    final activeFg = isDark ? const Color(0xFF7B93FF) : primary;
-
-    final inactiveFg = isDark ? const Color(0xFF7D87A6) : inactive;
+    final activeBg = colors.selected;
+    final activeFg = colors.primary;
+    final inactiveFg = colors.inactive;
 
     // ======================================
     // BOTTOM NAVIGATION UTAMA
@@ -153,7 +150,7 @@ class BottomNav extends StatelessWidget {
                             height: 35,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: isActive ? activeBg : Colors.transparent,
+                              color: isActive ? activeBg : colors.transparent,
                               borderRadius: BorderRadius.circular(
                                 22,
                               ),

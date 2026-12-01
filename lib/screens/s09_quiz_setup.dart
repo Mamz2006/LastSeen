@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../nav.dart';
+import '../theme/theme_extensions.dart';
 import '../widgets/bottom_nav.dart';
 
 // ==============================================
@@ -12,6 +13,7 @@ import '../widgets/bottom_nav.dart';
 // - Jumlah soal berdasarkan pilihan pengguna
 // - Tidak menggunakan data dummy
 // - Font mengikuti tema global LastSeen
+// - Mendukung Light Mode dan Dark Mode
 // ==============================================
 
 enum QuizSource {
@@ -80,59 +82,41 @@ class S09QuizSetup extends StatefulWidget {
 
 class _S09QuizSetupState extends State<S09QuizSetup> {
   // ==========================================
-  // DESIGN SYSTEM LASTSEEN
+  // SISTEM TEMA TERPUSAT
   // ==========================================
 
-  static const Color primary = Color(0xFF4664F2);
-  static const Color purple = Color(0xFF704CF7);
-  static const Color ink = Color(0xFF171C31);
-  static const Color muted = Color(0xFF8791AC);
-  static const Color background = Color(0xFFF5F7FD);
-  static const Color border = Color(0xFFE3E8F5);
-  static const Color lightBlue = Color(0xFFE9EEFF);
-  static const Color green = Color(0xFF15A879);
-  static const Color red = Color(0xFFE73752);
-
-  static const LinearGradient primaryGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [
-      Color(0xFF4265F0),
-      Color(0xFF5654F2),
-      Color(0xFF7448F8),
-    ],
-  );
+  AppThemeColors get colors => context.appColors;
 
   // ==========================================
   // TYPOGRAPHY
   // Mengikuti font global ThemeData
   // ==========================================
 
-  static const TextStyle pageTitleStyle = TextStyle(
-    color: ink,
-    fontSize: 27,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.9,
-  );
+  TextStyle get pageTitleStyle => TextStyle(
+        color: colors.ink,
+        fontSize: 27,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.9,
+      );
 
-  static const TextStyle subtitleStyle = TextStyle(
-    color: muted,
-    fontSize: 13,
-    height: 1.4,
-  );
+  TextStyle get subtitleStyle => TextStyle(
+        color: colors.muted,
+        fontSize: 13,
+        height: 1.4,
+      );
 
-  static const TextStyle sectionTitleStyle = TextStyle(
-    color: ink,
-    fontSize: 18,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.3,
-  );
+  TextStyle get sectionTitleStyle => TextStyle(
+        color: colors.ink,
+        fontSize: 18,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
+      );
 
-  static const TextStyle itemTitleStyle = TextStyle(
-    color: ink,
-    fontSize: 15,
-    fontWeight: FontWeight.w800,
-  );
+  TextStyle get itemTitleStyle => TextStyle(
+        color: colors.ink,
+        fontSize: 15,
+        fontWeight: FontWeight.w800,
+      );
 
   // ==========================================
   // STATE
@@ -229,7 +213,9 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
   }
 
   @override
-  void didUpdateWidget(covariant S09QuizSetup oldWidget) {
+  void didUpdateWidget(
+    covariant S09QuizSetup oldWidget,
+  ) {
     super.didUpdateWidget(oldWidget);
 
     final topicExists = _topics.any(
@@ -323,6 +309,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     final startQuiz = widget.onStartQuiz;
 
     // Jangan menjalankan quiz dummy.
+
     if (startQuiz == null) {
       setState(() {
         _error = 'Sistem quiz belum terhubung.';
@@ -380,7 +367,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
 
   List<BoxShadow> get _cardShadow => [
         BoxShadow(
-          color: const Color(0xFF8995BC).withValues(alpha: 0.10),
+          color: colors.muted.withValues(alpha: 0.10),
           blurRadius: 20,
           offset: const Offset(0, 7),
         ),
@@ -395,26 +382,28 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Material(
-          color: Colors.white,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(18),
           elevation: 2,
-          shadowColor: const Color(0x178D9AB7),
+          shadowColor: colors.muted.withValues(
+            alpha: 0.09,
+          ),
           child: InkWell(
             onTap: _generating ? null : _goBack,
             borderRadius: BorderRadius.circular(18),
-            child: const SizedBox(
+            child: SizedBox(
               width: 49,
               height: 49,
               child: Icon(
                 Icons.arrow_back_ios_new_rounded,
-                color: ink,
+                color: colors.ink,
                 size: 24,
               ),
             ),
           ),
         ),
         const SizedBox(width: 14),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -422,7 +411,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                 'Smart Quiz',
                 style: pageTitleStyle,
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 'Uji pemahaman kosakata dan frasamu',
                 style: subtitleStyle,
@@ -443,11 +432,13 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: primaryGradient,
+        gradient: colors.primaryGradient,
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
-            color: primary.withValues(alpha: 0.25),
+            color: colors.brandPrimary.withValues(
+              alpha: 0.25,
+            ),
             blurRadius: 25,
             offset: const Offset(0, 12),
           ),
@@ -455,6 +446,10 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
       ),
       child: Stack(
         children: [
+          // ==================================
+          // DEKORASI LINGKARAN ATAS
+          // ==================================
+
           Positioned(
             top: -65,
             right: -55,
@@ -462,13 +457,18 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
               width: 195,
               height: 195,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(
+                color: colors.white.withValues(
                   alpha: 0.08,
                 ),
                 shape: BoxShape.circle,
               ),
             ),
           ),
+
+          // ==================================
+          // DEKORASI LINGKARAN BAWAH
+          // ==================================
+
           Positioned(
             bottom: -95,
             right: 70,
@@ -476,13 +476,14 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
               width: 180,
               height: 180,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(
+                color: colors.white.withValues(
                   alpha: 0.05,
                 ),
                 shape: BoxShape.circle,
               ),
             ),
           ),
+
           Padding(
             padding: const EdgeInsets.all(20),
             child: Row(
@@ -491,37 +492,39 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                   width: 60,
                   height: 60,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(
+                    color: colors.white.withValues(
                       alpha: 0.20,
                     ),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.auto_awesome_rounded,
-                    color: Colors.white,
+                    color: colors.white,
                     size: 32,
                   ),
                 ),
                 const SizedBox(width: 16),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         'Kuis Kosakata',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: colors.white,
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.4,
                         ),
                       ),
-                      SizedBox(height: 6),
+                      const SizedBox(height: 6),
                       Text(
                         'Tingkatkan pemahaman bahasamu '
                         'melalui pilihan ganda.',
                         style: TextStyle(
-                          color: Color(0xFFE5E7FF),
+                          color: colors.white.withValues(
+                            alpha: 0.88,
+                          ),
                           fontSize: 13,
                           height: 1.5,
                         ),
@@ -564,7 +567,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
       button: true,
       selected: selected,
       child: Material(
-        color: selected ? const Color(0xFFEDF0FF) : Colors.transparent,
+        color: selected ? colors.selected : colors.transparent,
         borderRadius: BorderRadius.circular(21),
         child: InkWell(
           onTap: _generating ? null : () => _selectSource(source),
@@ -580,12 +583,12 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                   width: 46,
                   height: 46,
                   decoration: BoxDecoration(
-                    color: selected ? primary : lightBlue,
+                    color: selected ? colors.brandPrimary : colors.selected,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Icon(
                     icon,
-                    color: selected ? Colors.white : primary,
+                    color: selected ? colors.white : colors.primary,
                     size: 25,
                   ),
                 ),
@@ -611,7 +614,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                   selected
                       ? Icons.check_circle_rounded
                       : Icons.radio_button_unchecked_rounded,
-                  color: selected ? primary : const Color(0xFFCBD2E1),
+                  color: selected ? colors.primary : colors.inactive,
                   size: 25,
                 ),
               ],
@@ -622,13 +625,17 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     );
   }
 
+  // ==========================================
+  // CARD SUMBER SOAL
+  // ==========================================
+
   Widget _buildSourceCard() {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: border),
+        border: Border.all(color: colors.border),
         boxShadow: _cardShadow,
       ),
       child: Column(
@@ -639,13 +646,13 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
             subtitle: '$_dictionaryCount materi soal',
             icon: Icons.menu_book_rounded,
           ),
-          const Padding(
-            padding: EdgeInsets.only(
+          Padding(
+            padding: const EdgeInsets.only(
               left: 70,
               right: 12,
             ),
             child: Divider(
-              color: border,
+              color: colors.border,
               height: 1,
             ),
           ),
@@ -669,22 +676,22 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     return Container(
       padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(23),
-        border: Border.all(color: border),
+        border: Border.all(color: colors.border),
         boxShadow: _cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.category_outlined,
-                color: primary,
+                color: colors.primary,
                 size: 21,
               ),
-              SizedBox(width: 9),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   'Pilih topik Phrasebook',
@@ -695,7 +702,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
           ),
           const SizedBox(height: 14),
           if (_topics.isEmpty)
-            const Text(
+            Text(
               'Belum ada topik Phrasebook yang tersedia.',
               style: subtitleStyle,
             )
@@ -704,34 +711,40 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
               key: ValueKey(_selectedTopicId),
               initialValue: _selectedTopicId,
               isExpanded: true,
-              dropdownColor: Colors.white,
-              icon: const Icon(
+              dropdownColor: colors.surface,
+              icon: Icon(
                 Icons.keyboard_arrow_down_rounded,
-                color: primary,
+                color: colors.primary,
               ),
-              style: const TextStyle(
-                color: ink,
+              style: TextStyle(
+                color: colors.ink,
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
               ),
               decoration: InputDecoration(
                 filled: true,
-                fillColor: background,
+                fillColor: colors.background,
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 12,
                 ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(15),
-                  borderSide: const BorderSide(color: border),
+                  borderSide: BorderSide(
+                    color: colors.border,
+                  ),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(15),
-                  borderSide: const BorderSide(color: border),
+                  borderSide: BorderSide(
+                    color: colors.border,
+                  ),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(15),
-                  borderSide: const BorderSide(color: primary),
+                  borderSide: BorderSide(
+                    color: colors.primary,
+                  ),
                 ),
               ),
               items: _topics.map((topic) {
@@ -761,10 +774,10 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: const Color(0xFFEDF0FF),
+        color: colors.selected,
         borderRadius: BorderRadius.circular(23),
         border: Border.all(
-          color: primary,
+          color: colors.primary,
           width: 1.5,
         ),
       ),
@@ -774,17 +787,17 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: primary,
+              color: colors.brandPrimary,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.format_list_bulleted_rounded,
-              color: Colors.white,
+              color: colors.white,
               size: 26,
             ),
           ),
           const SizedBox(width: 14),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -792,7 +805,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                   'Pilihan Ganda',
                   style: itemTitleStyle,
                 ),
-                SizedBox(height: 4),
+                const SizedBox(height: 4),
                 Text(
                   'Pilih satu jawaban yang benar',
                   style: subtitleStyle,
@@ -800,9 +813,9 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
               ],
             ),
           ),
-          const Icon(
+          Icon(
             Icons.check_circle_rounded,
-            color: primary,
+            color: colors.primary,
             size: 25,
           ),
         ],
@@ -824,7 +837,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
         button: true,
         selected: selected,
         child: Material(
-          color: selected ? const Color(0xFFEDF0FF) : Colors.white,
+          color: selected ? colors.selected : colors.surface,
           borderRadius: BorderRadius.circular(22),
           child: InkWell(
             onTap: _generating ? null : () => _selectQuestionCount(count),
@@ -837,7 +850,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: selected ? primary : border,
+                  color: selected ? colors.primary : colors.border,
                   width: selected ? 2 : 1,
                 ),
                 boxShadow: selected ? null : _cardShadow,
@@ -855,17 +868,17 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                         Text(
                           '$count',
                           style: TextStyle(
-                            color: selected ? primary : ink,
+                            color: selected ? colors.primary : colors.ink,
                             fontSize: 27,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.8,
                           ),
                         ),
                         const SizedBox(width: 5),
-                        const Text(
+                        Text(
                           'soal',
                           style: TextStyle(
-                            color: muted,
+                            color: colors.muted,
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                           ),
@@ -876,8 +889,8 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                   const SizedBox(height: 5),
                   Text(
                     '± $minutes mnt',
-                    style: const TextStyle(
-                      color: muted,
+                    style: TextStyle(
+                      color: colors.muted,
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
                     ),
@@ -911,9 +924,9 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(23),
-        border: Border.all(color: border),
+        border: Border.all(color: colors.border),
         boxShadow: _cardShadow,
       ),
       child: Row(
@@ -922,17 +935,17 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: lightBlue,
+              color: colors.selected,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.wifi_off_rounded,
-              color: primary,
+              color: colors.primary,
               size: 24,
             ),
           ),
           const SizedBox(width: 14),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -940,7 +953,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
                   'Kuis Offline',
                   style: itemTitleStyle,
                 ),
-                SizedBox(height: 4),
+                const SizedBox(height: 4),
                 Text(
                   'Soal bersumber dari data lokal perangkat.',
                   style: subtitleStyle,
@@ -960,7 +973,7 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
   Widget _buildAvailability() {
     final available = _hasEnoughQuestions;
 
-    final color = available ? green : muted;
+    final color = available ? colors.success : colors.muted;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1002,22 +1015,22 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFEBEF),
+        color: colors.errorBackground,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.error_outline_rounded,
-            color: red,
+            color: colors.error,
             size: 22,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               _error ?? '',
-              style: const TextStyle(
-                color: red,
+              style: TextStyle(
+                color: colors.error,
                 fontSize: 12,
                 height: 1.5,
               ),
@@ -1027,9 +1040,9 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
             onPressed: () {
               setState(() => _error = null);
             },
-            icon: const Icon(
+            icon: Icon(
               Icons.close_rounded,
-              color: red,
+              color: colors.error,
               size: 19,
             ),
           ),
@@ -1049,8 +1062,8 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
       '$_sourceLabel · '
       '± $_estimatedMinutes mnt',
       textAlign: TextAlign.center,
-      style: const TextStyle(
-        color: muted,
+      style: TextStyle(
+        color: colors.muted,
         fontSize: 12,
         fontWeight: FontWeight.w500,
         height: 1.5,
@@ -1067,18 +1080,20 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
       width: double.infinity,
       height: 57,
       decoration: BoxDecoration(
-        gradient: primaryGradient,
+        gradient: colors.primaryGradient,
         borderRadius: BorderRadius.circular(30),
         boxShadow: [
           BoxShadow(
-            color: purple.withValues(alpha: 0.25),
+            color: colors.brandSecondary.withValues(
+              alpha: 0.25,
+            ),
             blurRadius: 23,
             offset: const Offset(0, 10),
           ),
         ],
       ),
       child: Material(
-        color: Colors.transparent,
+        color: colors.transparent,
         borderRadius: BorderRadius.circular(30),
         child: InkWell(
           onTap: _generating ? null : _startQuiz,
@@ -1087,30 +1102,40 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // =================================
+                // LOADING
+                // =================================
+
                 if (_generating) ...[
-                  const SizedBox(
+                  SizedBox(
                     width: 21,
                     height: 21,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: colors.white,
                     ),
                   ),
                   const SizedBox(width: 12),
                 ],
+
+                // =================================
+                // LABEL TOMBOL
+                // =================================
+
                 Text(
                   _generating ? 'Menyiapkan Quiz...' : 'Mulai Quiz',
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: colors.white,
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+
                 if (!_generating) ...[
                   const SizedBox(width: 12),
-                  const Icon(
+                  Icon(
                     Icons.arrow_forward_rounded,
-                    color: Colors.white,
+                    color: colors.white,
                     size: 25,
                   ),
                 ],
@@ -1133,7 +1158,8 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
     return PopScope(
       canPop: !_generating,
       child: Scaffold(
-        backgroundColor: background,
+        backgroundColor: colors.background,
+
         body: SafeArea(
           child: ListView(
             physics: const BouncingScrollPhysics(),
@@ -1144,24 +1170,36 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
               28,
             ),
             children: [
+              // ==================================
               // HEADER
+              // ==================================
+
               _buildHeader(),
 
               const SizedBox(height: 24),
 
+              // ==================================
               // HERO CARD
+              // ==================================
+
               _buildHeroCard(),
 
               const SizedBox(height: 25),
 
+              // ==================================
               // SUMBER SOAL
+              // ==================================
+
               _sectionTitle('Sumber soal'),
 
               const SizedBox(height: 12),
 
               _buildSourceCard(),
 
+              // ==================================
               // TOPIK PHRASEBOOK
+              // ==================================
+
               if (_selectedSource == QuizSource.phrasebook) ...[
                 const SizedBox(height: 14),
                 _buildTopicSelector(),
@@ -1169,7 +1207,10 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
 
               const SizedBox(height: 23),
 
+              // ==================================
               // JENIS LATIHAN
+              // ==================================
+
               _sectionTitle('Jenis latihan'),
 
               const SizedBox(height: 12),
@@ -1178,7 +1219,10 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
 
               const SizedBox(height: 23),
 
+              // ==================================
               // JUMLAH SOAL
+              // ==================================
+
               _sectionTitle('Jumlah soal'),
 
               const SizedBox(height: 12),
@@ -1191,23 +1235,35 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
 
               const SizedBox(height: 20),
 
-              // OFFLINE
+              // ==================================
+              // INFORMASI OFFLINE
+              // ==================================
+
               _buildOfflineCard(),
 
               const SizedBox(height: 22),
 
+              // ==================================
               // ERROR
+              // ==================================
+
               if (_error != null) ...[
                 _buildErrorBanner(),
                 const SizedBox(height: 15),
               ],
 
-              // RINGKASAN
+              // ==================================
+              // RINGKASAN QUIZ
+              // ==================================
+
               _buildQuizSummary(),
 
               const SizedBox(height: 12),
 
+              // ==================================
               // MULAI QUIZ
+              // ==================================
+
               _buildStartButton(),
 
               const SizedBox(height: 8),
@@ -1217,7 +1273,8 @@ class _S09QuizSetupState extends State<S09QuizSetup> {
 
         // ======================================
         // BOTTOM NAVIGATION
-        // Hindari navigasi ganda
+        // Hindari navigasi ganda.
+        // SafeArea tersedia di bottom_nav.dart.
         // ======================================
 
         bottomNavigationBar: embedded

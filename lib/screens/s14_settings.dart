@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../nav.dart';
 import '../services/learning_store.dart';
 import '../services/settings_store.dart';
+import '../theme/app_colors.dart';
+import '../theme/theme_extensions.dart';
 import '../widgets/bottom_nav.dart';
 
 // ==============================================
@@ -34,12 +36,13 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // WARNA AKSEN LASTSEEN
   // ==========================================
 
-  static const Color primary = Color(0xFF4664F2);
-  static const Color purple = Color(0xFF704CF7);
-  static const Color green = Color(0xFF15A879);
-  static const Color orange = Color(0xFFEC8C00);
-  static const Color cyan = Color(0xFF12A4B7);
-  static const Color red = Color(0xFFE73752);
+  AppThemeColors get colors => context.appColors;
+  Color get primary => colors.primary;
+  Color get purple => colors.secondary;
+  Color get green => colors.success;
+  Color get orange => colors.warning;
+  Color get cyan => _isDark ? const Color(0xFF66D9E8) : const Color(0xFF12A4B7);
+  Color get red => colors.error;
 
   static const String _libraryStorageKey = 'lastseen_vocabulary_v1';
 
@@ -71,18 +74,14 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // PALET TEMA ADAPTIF (TERANG / GELAP)
   // ==========================================
 
-  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
-  Color get _bg => _isDark ? const Color(0xFF0F1322) : const Color(0xFFF5F7FD);
-  Color get _surface => _isDark ? const Color(0xFF181D31) : Colors.white;
-  Color get _surfaceSoft =>
-      _isDark ? const Color(0xFF202740) : const Color(0xFFF7F8FF);
-  Color get _ink => _isDark ? const Color(0xFFF1F4FF) : const Color(0xFF171C31);
-  Color get _muted =>
-      _isDark ? const Color(0xFF9BA5C4) : const Color(0xFF8791AC);
-  Color get _border =>
-      _isDark ? const Color(0xFF28304A) : const Color(0xFFE3E8F5);
-  Color get _pillBg =>
-      _isDark ? const Color(0xFF232B47) : const Color(0xFFF0F3FC);
+  bool get _isDark => context.isDarkMode;
+  Color get _bg => colors.background;
+  Color get _surface => colors.surface;
+  Color get _surfaceSoft => Color.lerp(colors.surface, colors.selected, 0.28)!;
+  Color get _ink => colors.ink;
+  Color get _muted => colors.muted;
+  Color get _border => colors.border;
+  Color get _pillBg => colors.selected;
 
   Color _badgeBg(Color lightColor, Color darkColor) =>
       _isDark ? darkColor : lightColor;
@@ -203,8 +202,13 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? red : const Color(0xFF171C31),
+          content: Text(message,
+              style: TextStyle(
+                  color: isError
+                      ? (_isDark ? colors.background : colors.white)
+                      : (_isDark ? colors.ink : colors.white))),
+          backgroundColor:
+              isError ? red : (_isDark ? colors.border : colors.ink),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -316,7 +320,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return StatefulBuilder(
@@ -354,12 +358,12 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               height: 38,
                               decoration: BoxDecoration(
                                 color: _badgeBg(
-                                  const Color(0xFFDDF7EB),
-                                  const Color(0xFF15382C),
+                                  AppColors.lightSuccessBackground,
+                                  AppColors.darkSuccessBackground,
                                 ),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.offline_pin_rounded,
                                 color: green,
                                 size: 20,
@@ -423,14 +427,14 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   setSheetState(() {});
                                 }
                               },
-                              activeThumbColor: Colors.white,
-                              activeTrackColor: primary,
-                              inactiveThumbColor: Colors.white,
+                              activeThumbColor: AppColors.white,
+                              activeTrackColor: colors.brandPrimary,
+                              inactiveThumbColor: AppColors.white,
                               inactiveTrackColor: _isDark
-                                  ? const Color(0xFF343E5E)
-                                  : const Color(0xFFD5DCEB),
-                              trackOutlineColor:
-                                  WidgetStateProperty.all(Colors.transparent),
+                                  ? AppColors.darkDisabled
+                                  : AppColors.lightBorder,
+                              trackOutlineColor: WidgetStateProperty.all(
+                                  AppColors.transparent),
                             ),
                           ],
                         ),
@@ -463,12 +467,12 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   decoration: BoxDecoration(
                                     color: pack.downloaded
                                         ? _badgeBg(
-                                            const Color(0xFFDDF7EB),
-                                            const Color(0xFF15382C),
+                                            AppColors.lightSuccessBackground,
+                                            AppColors.darkSuccessBackground,
                                           )
                                         : _badgeBg(
-                                            const Color(0xFFE9EEFF),
-                                            const Color(0xFF232C4E),
+                                            AppColors.lightSelected,
+                                            AppColors.darkSelected,
                                           ),
                                     borderRadius: BorderRadius.circular(13),
                                   ),
@@ -557,7 +561,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     final selected = await showModalBottomSheet<AppThemePreference>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -635,7 +639,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     final selected = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -751,7 +755,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return StatefulBuilder(
@@ -790,12 +794,12 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                           height: 40,
                           decoration: BoxDecoration(
                             color: _badgeBg(
-                              const Color(0xFFFFEFD6),
-                              const Color(0xFF3A2B15),
+                              AppColors.lightWarningBackground,
+                              AppColors.darkWarningBackground,
                             ),
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.notifications_active_rounded,
                             color: orange,
                             size: 20,
@@ -817,14 +821,14 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                           onChanged: (val) {
                             setSheetState(() => enabled = val);
                           },
-                          activeThumbColor: Colors.white,
-                          activeTrackColor: primary,
-                          inactiveThumbColor: Colors.white,
+                          activeThumbColor: AppColors.white,
+                          activeTrackColor: colors.brandPrimary,
+                          inactiveThumbColor: AppColors.white,
                           inactiveTrackColor: _isDark
-                              ? const Color(0xFF343E5E)
-                              : const Color(0xFFD5DCEB),
+                              ? AppColors.darkDisabled
+                              : AppColors.lightBorder,
                           trackOutlineColor:
-                              WidgetStateProperty.all(Colors.transparent),
+                              WidgetStateProperty.all(AppColors.transparent),
                         ),
                       ],
                     ),
@@ -929,8 +933,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                     decoration: BoxDecoration(
                                       color: active
                                           ? _badgeBg(
-                                              const Color(0xFFE9EEFF),
-                                              const Color(0xFF242D52),
+                                              AppColors.lightSelected,
+                                              AppColors.darkSelected,
                                             )
                                           : _surface,
                                       borderRadius: BorderRadius.circular(12),
@@ -984,7 +988,9 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                     height: 36,
                                     alignment: Alignment.center,
                                     decoration: BoxDecoration(
-                                      color: selected ? primary : _surface,
+                                      color: selected
+                                          ? colors.brandPrimary
+                                          : _surface,
                                       borderRadius: BorderRadius.circular(11),
                                       border: Border.all(
                                         color: selected ? primary : _border,
@@ -993,7 +999,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                     child: Text(
                                       shortLabel,
                                       style: TextStyle(
-                                        color: selected ? Colors.white : _muted,
+                                        color:
+                                            selected ? AppColors.white : _muted,
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
                                       ),
@@ -1014,8 +1021,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                     child: ElevatedButton(
                       onPressed: () => Navigator.of(sheetContext).pop(true),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: primary,
-                        foregroundColor: Colors.white,
+                        backgroundColor: colors.brandPrimary,
+                        foregroundColor: AppColors.white,
                         elevation: 0,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
@@ -1098,7 +1105,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     final selected = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -1167,7 +1174,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     final selected = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -1255,7 +1262,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     final savedRate = await showModalBottomSheet<double>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return StatefulBuilder(
@@ -1311,7 +1318,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               ),
                               child: Text(
                                 '${(tempRate / 0.45).toStringAsFixed(2)}×',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: primary,
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
@@ -1358,8 +1365,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   style: OutlinedButton.styleFrom(
                                     backgroundColor: isClose
                                         ? _badgeBg(
-                                            const Color(0xFFE9EEFF),
-                                            const Color(0xFF242D52),
+                                            AppColors.lightSelected,
+                                            AppColors.darkSelected,
                                           )
                                         : _surface,
                                     foregroundColor: isClose ? primary : _muted,
@@ -1442,8 +1449,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                           },
                           style: ElevatedButton.styleFrom(
                             minimumSize: const Size(0, 50),
-                            backgroundColor: primary,
-                            foregroundColor: Colors.white,
+                            backgroundColor: colors.brandPrimary,
+                            foregroundColor: AppColors.white,
                             elevation: 0,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),
@@ -1487,7 +1494,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -1603,7 +1610,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       (
         Icons.document_scanner_outlined,
         primary,
-        _badgeBg(const Color(0xFFE9EEFF), const Color(0xFF232C4E)),
+        _badgeBg(AppColors.lightSelected, AppColors.darkSelected),
         _tr('1. Pindai Teks dengan Kamera', '1. Scan Text with Camera'),
         _tr(
           'Gunakan tab Scan untuk membaca teks bahasa Inggris atau Indonesia secara langsung atau dari foto galeri.',
@@ -1613,7 +1620,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       (
         Icons.offline_pin_outlined,
         purple,
-        _badgeBg(const Color(0xFFF0E8FF), const Color(0xFF2F234E)),
+        _badgeBg(AppColors.lightInfoBackground, AppColors.darkInfoBackground),
         _tr('2. Terjemahkan & Mode Offline', '2. Translate & Offline Mode'),
         _tr(
           'Penerjemahan offline menunggu integrasi model bahasa.',
@@ -1623,7 +1630,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       (
         Icons.school_outlined,
         green,
-        _badgeBg(const Color(0xFFDDF7EB), const Color(0xFF15382C)),
+        _badgeBg(
+            AppColors.lightSuccessBackground, AppColors.darkSuccessBackground),
         _tr('3. Latih dengan Flashcard & Quiz',
             '3. Practice with Flashcards & Quiz'),
         _tr(
@@ -1635,7 +1643,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -1714,7 +1722,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -1750,8 +1758,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   ink: _ink,
                   muted: _muted,
                   badgeBg: _badgeBg(
-                    const Color(0xFFDDF7EB),
-                    const Color(0xFF15382C),
+                    AppColors.lightSuccessBackground,
+                    AppColors.darkSuccessBackground,
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -1768,8 +1776,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   ink: _ink,
                   muted: _muted,
                   badgeBg: _badgeBg(
-                    const Color(0xFFDDF7EB),
-                    const Color(0xFF15382C),
+                    AppColors.lightSuccessBackground,
+                    AppColors.darkSuccessBackground,
                   ),
                 ),
               ],
@@ -1788,13 +1796,13 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     required String title,
     required String description,
     required String confirmLabel,
-    Color confirmColor = red,
+    Color confirmColor = AppColors.lightError,
   }) async {
     _triggerHaptic();
 
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _SheetContainer(
@@ -1831,7 +1839,11 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   style: ElevatedButton.styleFrom(
                     minimumSize: const Size(0, 50),
                     backgroundColor: confirmColor,
-                    foregroundColor: Colors.white,
+                    foregroundColor:
+                        ThemeData.estimateBrightnessForColor(confirmColor) ==
+                                Brightness.dark
+                            ? AppColors.white
+                            : AppColors.darkBackground,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
@@ -1865,7 +1877,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         'Profile, theme, app language, reminder schedule, and voice speed will be reset to defaults. Vocabulary is not deleted.',
       ),
       confirmLabel: _tr('Reset pengaturan', 'Reset settings'),
-      confirmColor: primary,
+      confirmColor: colors.brandPrimary,
     );
 
     if (!confirmed || !mounted) return;
@@ -2015,19 +2027,11 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF4265F0),
-            Color(0xFF5654F2),
-            Color(0xFF7448F8),
-          ],
-        ),
+        gradient: AppColors.primaryGradient,
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
-            color: primary.withValues(alpha: _isDark ? 0.30 : 0.22),
+            color: colors.brandPrimary.withValues(alpha: _isDark ? 0.30 : 0.22),
             blurRadius: 24,
             offset: const Offset(0, 12),
           ),
@@ -2043,7 +2047,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                 width: 240,
                 height: 240,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.10),
+                  color: AppColors.white.withValues(alpha: 0.10),
                   shape: BoxShape.circle,
                 ),
               ),
@@ -2057,7 +2061,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                 width: 220,
                 height: 220,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.06),
+                  color: AppColors.white.withValues(alpha: 0.06),
                   shape: BoxShape.circle,
                 ),
               ),
@@ -2076,7 +2080,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                         vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.16),
+                        color: AppColors.white.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
@@ -2084,7 +2088,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                         children: [
                           const Icon(
                             Icons.auto_awesome_rounded,
-                            color: Colors.white,
+                            color: AppColors.white,
                             size: 14,
                           ),
                           const SizedBox(width: 6),
@@ -2107,7 +2111,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                         vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
+                        color: AppColors.white.withValues(alpha: 0.18),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
@@ -2125,7 +2129,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               '${_snapshot.streakDays} days',
                             ),
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: AppColors.white,
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                             ),
@@ -2154,7 +2158,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                           Text(
                             goalLabel,
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: AppColors.white,
                               fontSize: 22,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.4,
@@ -2164,7 +2168,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                       ),
                     ),
                     Material(
-                      color: Colors.white,
+                      color: AppColors.white,
                       borderRadius: BorderRadius.circular(24),
                       child: InkWell(
                         onTap: _openDailyGoalSheet,
@@ -2179,7 +2183,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 ? _tr('Pilih', 'Select')
                                 : _tr('Lihat', 'View'),
                             style: const TextStyle(
-                              color: primary,
+                              color: AppColors.primary,
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
                             ),
@@ -2221,10 +2225,10 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: AppColors.white.withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.16),
+            color: AppColors.white.withValues(alpha: 0.16),
           ),
         ),
         child: Column(
@@ -2236,7 +2240,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
               child: Text(
                 value,
                 style: const TextStyle(
-                  color: Colors.white,
+                  color: AppColors.white,
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
                 ),
@@ -2453,12 +2457,12 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
             Switch(
               value: value,
               onChanged: _busy ? null : onChanged,
-              activeThumbColor: Colors.white,
-              activeTrackColor: primary,
-              inactiveThumbColor: Colors.white,
+              activeThumbColor: AppColors.white,
+              activeTrackColor: colors.brandPrimary,
+              inactiveThumbColor: AppColors.white,
               inactiveTrackColor:
-                  _isDark ? const Color(0xFF343E5E) : const Color(0xFFD5DCEB),
-              trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+                  _isDark ? AppColors.darkDisabled : AppColors.lightBorder,
+              trackOutlineColor: WidgetStateProperty.all(AppColors.transparent),
             ),
           ],
         ),
@@ -2482,7 +2486,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           children: [
             Expanded(
               child: _loading
-                  ? const Center(
+                  ? Center(
                       child: CircularProgressIndicator(color: primary),
                     )
                   : _loadFailed
@@ -2518,8 +2522,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.cloud_download_outlined,
                                 iconColor: green,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFDDF7EB),
-                                  const Color(0xFF15382C),
+                                  AppColors.lightSuccessBackground,
+                                  AppColors.darkSuccessBackground,
                                 ),
                                 title: _tr(
                                   'Paket bahasa offline',
@@ -2535,8 +2539,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 ),
                                 trailingBadgeColor: green,
                                 trailingBadgeBg: _badgeBg(
-                                  const Color(0xFFDDF7EB),
-                                  const Color(0xFF15382C),
+                                  AppColors.lightSuccessBackground,
+                                  AppColors.darkSuccessBackground,
                                 ),
                                 onTap: _openOfflinePacksSheet,
                               ),
@@ -2544,8 +2548,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.translate_rounded,
                                 iconColor: primary,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFE9EEFF),
-                                  const Color(0xFF232C4E),
+                                  AppColors.lightSelected,
+                                  AppColors.darkSelected,
                                 ),
                                 title: _tr(
                                   'Arah bahasa bawaan',
@@ -2562,8 +2566,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.document_scanner_outlined,
                                 iconColor: purple,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFF0E8FF),
-                                  const Color(0xFF2F234E),
+                                  AppColors.lightInfoBackground,
+                                  AppColors.darkInfoBackground,
                                 ),
                                 title: _tr(
                                   'Simpan riwayat scan',
@@ -2596,8 +2600,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                     : Icons.light_mode_rounded,
                                 iconColor: purple,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFF0E8FF),
-                                  const Color(0xFF2F234E),
+                                  AppColors.lightInfoBackground,
+                                  AppColors.darkInfoBackground,
                                 ),
                                 title: _tr('Tema aplikasi', 'App theme'),
                                 subtitle: _tr(
@@ -2627,8 +2631,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.vibration_rounded,
                                 iconColor: _muted,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFF0F2FA),
-                                  const Color(0xFF252D46),
+                                  AppColors.lightBackground,
+                                  AppColors.darkBorder,
                                 ),
                                 title: _tr(
                                     'Getaran umpan balik', 'Haptic feedback'),
@@ -2657,8 +2661,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.notifications_active_outlined,
                                 iconColor: orange,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFFFEFD6),
-                                  const Color(0xFF3A2B15),
+                                  AppColors.lightWarningBackground,
+                                  AppColors.darkWarningBackground,
                                 ),
                                 title:
                                     _tr('Pengingat belajar', 'Study reminder'),
@@ -2672,8 +2676,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                         : _muted,
                                 trailingBadgeBg: _settings.studyReminderEnabled
                                     ? _badgeBg(
-                                        const Color(0xFFFFEFD6),
-                                        const Color(0xFF3A2B15),
+                                        AppColors.lightWarningBackground,
+                                        AppColors.darkWarningBackground,
                                       )
                                     : _pillBg,
                                 onTap: _openReminderSheet,
@@ -2682,8 +2686,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.flag_rounded,
                                 iconColor: primary,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFE9EEFF),
-                                  const Color(0xFF232C4E),
+                                  AppColors.lightSelected,
+                                  AppColors.darkSelected,
                                 ),
                                 title: _tr(
                                   'Target belajar harian',
@@ -2707,8 +2711,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.record_voice_over_rounded,
                                 iconColor: purple,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFF0E8FF),
-                                  const Color(0xFF2F234E),
+                                  AppColors.lightInfoBackground,
+                                  AppColors.darkInfoBackground,
                                 ),
                                 title: _tr(
                                   'Kecepatan pelafalan suara',
@@ -2773,8 +2777,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.tune_rounded,
                                 iconColor: primary,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFE9EEFF),
-                                  const Color(0xFF232C4E),
+                                  AppColors.lightSelected,
+                                  AppColors.darkSelected,
                                 ),
                                 title: _tr(
                                   'Reset pengaturan bawaan',
@@ -2790,8 +2794,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.restart_alt_rounded,
                                 iconColor: orange,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFFFEFD6),
-                                  const Color(0xFF3A2B15),
+                                  AppColors.lightWarningBackground,
+                                  AppColors.darkWarningBackground,
                                 ),
                                 title: _tr(
                                   'Reset progres & streak',
@@ -2807,8 +2811,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.delete_outline_rounded,
                                 iconColor: red,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFFFECEF),
-                                  const Color(0xFF3D1E28),
+                                  AppColors.lightErrorBackground,
+                                  AppColors.darkErrorBackground,
                                 ),
                                 title: _tr(
                                   'Hapus semua kosakata',
@@ -2835,8 +2839,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.help_outline_rounded,
                                 iconColor: purple,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFF0E8FF),
-                                  const Color(0xFF2F234E),
+                                  AppColors.lightInfoBackground,
+                                  AppColors.darkInfoBackground,
                                 ),
                                 title: _tr(
                                   'Panduan singkat fitur',
@@ -2852,8 +2856,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 icon: Icons.shield_outlined,
                                 iconColor: green,
                                 iconBg: _badgeBg(
-                                  const Color(0xFFDDF7EB),
-                                  const Color(0xFF15382C),
+                                  AppColors.lightSuccessBackground,
+                                  AppColors.darkSuccessBackground,
                                 ),
                                 title: _tr(
                                   'Privasi & mode offline',
@@ -2877,8 +2881,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                       height: 44,
                                       decoration: BoxDecoration(
                                         color: _badgeBg(
-                                          const Color(0xFFF0F2FA),
-                                          const Color(0xFF252D46),
+                                          AppColors.lightBackground,
+                                          AppColors.darkBorder,
                                         ),
                                         borderRadius: BorderRadius.circular(14),
                                       ),
@@ -3062,10 +3066,11 @@ class _SheetOptionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const primary = Color(0xFF4664F2);
+    final colors = context.appColors;
+    final primary = colors.primary;
     final selectedBg =
-        isDark ? const Color(0xFF232D54) : const Color(0xFFE9EEFF);
-    final iconBg = isDark ? const Color(0xFF253058) : const Color(0xFFE9EEFF);
+        isDark ? AppColors.darkSelected : AppColors.lightSelected;
+    final iconBg = isDark ? AppColors.darkSelected : AppColors.lightSelected;
 
     return Material(
       color: selected ? selectedBg : surfaceSoft,
@@ -3088,12 +3093,12 @@ class _SheetOptionTile extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: selected ? primary : iconBg,
+                  color: selected ? colors.brandPrimary : iconBg,
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(
                   icon,
-                  color: selected ? Colors.white : primary,
+                  color: selected ? AppColors.white : primary,
                   size: 22,
                 ),
               ),
@@ -3167,7 +3172,7 @@ class _PrivacyBullet extends StatelessWidget {
             color: badgeBg,
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Icon(icon, color: const Color(0xFF15A879), size: 20),
+          child: Icon(icon, color: context.appColors.success, size: 20),
         ),
         const SizedBox(width: 12),
         Expanded(
