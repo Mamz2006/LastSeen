@@ -152,8 +152,6 @@ class StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.appColors;
-
     // Mempertahankan warna status yang dikirim
     // oleh halaman pemanggil.
 
