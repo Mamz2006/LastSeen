@@ -543,93 +543,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   }
 
   // ==========================================
-  // MODAL: TEMA (TERANG / GELAP)
-  // ==========================================
-
-  String _themeLabel(AppThemePreference pref) {
-    switch (pref) {
-      case AppThemePreference.light:
-        return _tr('Mode Terang', 'Light Mode');
-      case AppThemePreference.dark:
-        return _tr('Mode Gelap', 'Dark Mode');
-    }
-  }
-
-  Future<void> _openThemeSheet() async {
-    if (_busy) return;
-    _triggerHaptic();
-
-    final selected = await showModalBottomSheet<AppThemePreference>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return _SheetContainer(
-          surface: _surface,
-          ink: _ink,
-          muted: _muted,
-          border: _border,
-          title: _tr('Tema tampilan', 'Appearance theme'),
-          subtitle: _tr(
-            'Pilih tampilan mode terang atau mode gelap.',
-            'Choose light mode or dark mode.',
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _SheetOptionTile(
-                icon: Icons.light_mode_rounded,
-                title: _tr('Mode Terang', 'Light Mode'),
-                subtitle: _tr(
-                  'Tampilan cerah dan bersih untuk penggunaan siang hari',
-                  'Bright and clean interface for daytime use',
-                ),
-                selected: _settings.themePreference == AppThemePreference.light,
-                surfaceSoft: _surfaceSoft,
-                ink: _ink,
-                muted: _muted,
-                border: _border,
-                isDark: _isDark,
-                onTap: () =>
-                    Navigator.of(sheetContext).pop(AppThemePreference.light),
-              ),
-              const SizedBox(height: 10),
-              _SheetOptionTile(
-                icon: Icons.dark_mode_rounded,
-                title: _tr('Mode Gelap', 'Dark Mode'),
-                subtitle: _tr(
-                  'Nyaman di mata saat belajar atau memindai di malam hari',
-                  'Comfortable on the eyes when studying at night',
-                ),
-                selected: _settings.themePreference == AppThemePreference.dark,
-                surfaceSoft: _surfaceSoft,
-                ink: _ink,
-                muted: _muted,
-                border: _border,
-                isDark: _isDark,
-                onTap: () =>
-                    Navigator.of(sheetContext).pop(AppThemePreference.dark),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
-    if (selected == null || !mounted || selected == _settings.themePreference) {
-      return;
-    }
-
-    await _updateSetting(
-      (s) => s.copyWith(themePreference: selected),
-      feedback: _tr(
-        'Tema diubah ke ${_themeLabel(selected)}.',
-        'Theme changed to ${_themeLabel(selected)}.',
-      ),
-    );
-  }
-
-  // ==========================================
   // MODAL: BAHASA APLIKASI (INDONESIA / ENGLISH)
   // ==========================================
 
@@ -2594,7 +2507,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   'Appearance & App Language'),
                             ),
                             _settingsCard([
-                              _navigationTile(
+                              _switchTile(
                                 icon: _isDark
                                     ? Icons.dark_mode_rounded
                                     : Icons.light_mode_rounded,
@@ -2603,14 +2516,22 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   AppColors.lightInfoBackground,
                                   AppColors.darkInfoBackground,
                                 ),
-                                title: _tr('Tema aplikasi', 'App theme'),
-                                subtitle: _tr(
-                                  'Pilih mode terang atau mode gelap',
-                                  'Choose light mode or dark mode',
+                                title: _tr('Mode gelap', 'Dark mode'),
+                                subtitle: _settings.themePreference ==
+                                        AppThemePreference.dark
+                                    ? _tr(
+                                        'Mode gelap aktif', 'Dark mode active')
+                                    : _tr('Mode terang aktif',
+                                        'Light mode active'),
+                                value: _settings.themePreference ==
+                                    AppThemePreference.dark,
+                                onChanged: (val) => _updateSetting(
+                                  (s) => s.copyWith(
+                                    themePreference: val
+                                        ? AppThemePreference.dark
+                                        : AppThemePreference.light,
+                                  ),
                                 ),
-                                trailingBadge:
-                                    _themeLabel(_settings.themePreference),
-                                onTap: _openThemeSheet,
                               ),
                               _navigationTile(
                                 icon: Icons.language_rounded,
