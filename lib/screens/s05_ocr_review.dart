@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../nav.dart';
 import '../services/learning_store.dart';
+import '../services/settings_store.dart';
 
 // ==================================================
 // LASTSEEN - HASIL SCAN
@@ -16,14 +17,14 @@ import '../services/learning_store.dart';
 // 2. Membacakan teks asli menggunakan TTS.
 // 3. Menampilkan terjemahan jika data sudah ada.
 // 4. Membacakan hasil terjemahan.
-// 5. Menyimpan kata ke Kosakata Saya.
+// 5. Menyimpan kata ke Library melalui LearningStore.
 // 6. Tidak menggunakan Google ML Kit Translation.
 // ==================================================
 
 class S05OcrReview extends StatefulWidget {
   final String? initialText;
   final String? imagePath;
-  final bool englishToIndonesian;
+  final bool? englishToIndonesian;
 
   // Diisi dari sistem penerjemahan temanmu nanti.
   final String? translatedText;
@@ -35,7 +36,7 @@ class S05OcrReview extends StatefulWidget {
     super.key,
     this.initialText,
     this.imagePath,
-    this.englishToIndonesian = true,
+    this.englishToIndonesian,
     this.translatedText,
     this.wordMeanings = const {},
   });
@@ -44,7 +45,8 @@ class S05OcrReview extends StatefulWidget {
   State<S05OcrReview> createState() => _S05OcrReviewState();
 }
 
-class _S05OcrReviewState extends State<S05OcrReview> {
+class _S05OcrReviewState extends State<S05OcrReview>
+    with WidgetsBindingObserver {
   static const Color primary = Color(0xFF4664F2);
   static const Color purple = Color(0xFF704CF7);
   static const Color navy = Color(0xFF171B34);
@@ -54,15 +56,21 @@ class _S05OcrReviewState extends State<S05OcrReview> {
 
   final FlutterTts _tts = FlutterTts();
 
-  final Set<String> _savedIds = {};
+  List<StudyWord> _savedWords = [];
+  int _loadGeneration = 0;
+  int _audioGeneration = 0;
+  bool _ready = false;
+  bool _visible = true;
+  bool _foreground = true;
 
   late final String _originalText;
 
   bool _saving = false;
-  bool _sentenceSaved = false;
+  bool get _sentenceSaved =>
+      _hasTranslation && _isSaved(_originalText, _translatedText);
   bool _speaking = false;
 
-  late final bool _initialEnglishToIndonesian;
+  late bool _initialEnglishToIndonesian;
   late bool _englishToIndonesian;
 
   // Terjemahan yang diterima hanya berlaku untuk arah bahasa saat ini.
@@ -74,23 +82,67 @@ class _S05OcrReviewState extends State<S05OcrReview> {
 
   bool get _hasTranslation => _translatedText.isNotEmpty;
 
-  String get _sourceLanguage =>
-      _englishToIndonesian ? 'English' : 'Indonesia';
+  String get _sourceLanguage => _englishToIndonesian ? 'English' : 'Indonesia';
 
-  String get _targetLanguage =>
-      _englishToIndonesian ? 'Indonesia' : 'English';
-
-  String get _sourceCode => _englishToIndonesian ? 'en' : 'id';
+  String get _targetLanguage => _englishToIndonesian ? 'Indonesia' : 'English';
 
   @override
   void initState() {
     super.initState();
 
     _originalText = widget.initialText?.trim() ?? '';
-    _initialEnglishToIndonesian = widget.englishToIndonesian;
-    _englishToIndonesian = widget.englishToIndonesian;
+    _initialEnglishToIndonesian = widget.englishToIndonesian ??
+        SettingsStore.notifier.value.defaultEnglishToIndonesian;
+    _englishToIndonesian = _initialEnglishToIndonesian;
+    WidgetsBinding.instance.addObserver(this);
+    LearningStore.changes.addListener(_onWordsChanged);
+    _initialize();
+  }
 
-    _setupAudio();
+  Future<void> _initialize() async {
+    // Arah yang dikirim kamera lebih diutamakan daripada preferensi.
+    try {
+      final settings = await SettingsStore.load();
+      if (!mounted) return;
+      if (widget.englishToIndonesian == null) {
+        setState(() {
+          _initialEnglishToIndonesian = settings.defaultEnglishToIndonesian;
+          _englishToIndonesian = _initialEnglishToIndonesian;
+        });
+      }
+    } catch (_) {
+      _showMessage('Pengaturan belum berhasil dimuat.');
+    }
+    await _loadSavedWords();
+    if (!mounted) return;
+    setState(() => _ready = true);
+    if (SettingsStore.notifier.value.autoPlayAudio && _visible && _foreground) {
+      await _playAudio(
+        text: _hasTranslation ? _translatedText : _originalText,
+        isOriginal: !_hasTranslation,
+        automatic: true,
+      );
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.of(context);
+    if (!_visible) _stopAudio();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _stopAudio();
+    } else {
+      _loadSavedWords();
+    }
+  }
+
+  void _onWordsChanged() {
     _loadSavedWords();
   }
 
@@ -98,77 +150,68 @@ class _S05OcrReviewState extends State<S05OcrReview> {
   // AUDIO
   // ==================================================
 
-  Future<void> _setupAudio() async {
-    try {
-      await _tts.setSpeechRate(0.48);
-      await _tts.setVolume(1.0);
-      await _tts.setPitch(1.0);
-
-      _tts.setCompletionHandler(() {
-        if (mounted) {
-          setState(() => _speaking = false);
-        }
-      });
-
-      _tts.setErrorHandler((message) {
-        if (mounted) {
-          setState(() => _speaking = false);
-        }
-      });
-
-      _tts.setCancelHandler(() {
-        if (mounted) {
-          setState(() => _speaking = false);
-        }
-      });
-    } catch (_) {
-      // Pengaturan audio tidak tersedia di perangkat.
-    }
-  }
-
   Future<void> _playAudio({
     required String text,
     required bool isOriginal,
+    bool automatic = false,
   }) async {
+    if (!_ready ||
+        !_visible ||
+        !_foreground ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent == false) return;
     if (text.trim().isEmpty) {
-      _showMessage('Belum ada teks untuk dibacakan.');
+      if (!automatic) _showMessage('Belum ada teks untuk dibacakan.');
       return;
     }
-
-    final bool english =
-        isOriginal ? _englishToIndonesian : !_englishToIndonesian;
-
+    final english = isOriginal ? _englishToIndonesian : !_englishToIndonesian;
     final languageCode = english ? 'en-US' : 'id-ID';
-
+    final generation = ++_audioGeneration;
+    setState(() => _speaking = true);
     try {
       await _tts.stop();
-
+      if (!mounted || generation != _audioGeneration) return;
+      final available = await _tts.isLanguageAvailable(languageCode);
+      if (!mounted || generation != _audioGeneration) return;
+      if (available != true) {
+        if (!automatic) _showMessage('Bahasa pelafalan belum tersedia.');
+        return;
+      }
       await _tts.setLanguage(languageCode);
-      await _tts.setSpeechRate(0.48);
-
-      if (!mounted) return;
-
-      setState(() => _speaking = true);
-
+      await _tts.setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
+      await _tts.setVolume(1.0);
+      await _tts.setPitch(1.0);
+      await _tts.awaitSpeakCompletion(true);
+      if (!mounted ||
+          generation != _audioGeneration ||
+          !_visible ||
+          !_foreground) return;
       await _tts.speak(text);
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _audioGeneration && !automatic) {
+        _showMessage('Gagal memutar audio. Periksa pengaturan suara HP.');
+      }
+    } finally {
+      if (mounted && generation == _audioGeneration) {
         setState(() => _speaking = false);
       }
-
-      _showMessage(
-        'Gagal memutar audio. '
-        'Periksa pengaturan suara HP.',
-      );
     }
   }
 
   Future<void> _stopAudio() async {
-    await _tts.stop();
-
-    if (mounted) {
-      setState(() => _speaking = false);
+    _audioGeneration++;
+    if (mounted && _speaking) setState(() => _speaking = false);
+    try {
+      await _tts.stop();
+    } catch (_) {
+      // Audio tidak mengganggu navigasi.
     }
+  }
+
+  Future<void> _goBack() async {
+    if (_saving) return;
+    await _stopAudio();
+    if (mounted) await Navigator.of(context).maybePop();
   }
 
   // ==================================================
@@ -191,23 +234,46 @@ class _S05OcrReviewState extends State<S05OcrReview> {
   // ==================================================
 
   Future<void> _loadSavedWords() async {
+    final generation = ++_loadGeneration;
     try {
       final snapshot = await LearningStore.load();
-
-      if (!mounted) return;
-
-      setState(() {
-        _savedIds.addAll(
-          snapshot.words.map((word) => word.id),
-        );
-
-        _sentenceSaved = _savedIds.contains(
-          _sentenceId,
-        );
-      });
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _savedWords = snapshot.words);
     } catch (_) {
-      // Halaman hasil tetap dapat dibuka.
+      if (mounted && generation == _loadGeneration) {
+        _showMessage('Kosakata tersimpan belum berhasil dimuat.');
+      }
     }
+  }
+
+  String _normalize(String value) =>
+      value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  bool _isSaved(String source, String target) {
+    if (source.trim().isEmpty || target.trim().isEmpty) return false;
+    final english = _englishToIndonesian ? source : target;
+    final indonesia = _englishToIndonesian ? target : source;
+    return _savedWords.any((item) =>
+        _normalize(item.word) == _normalize(english) &&
+        _normalize(item.meaning) == _normalize(indonesia));
+  }
+
+  Future<bool> _persistPair(String source, String target) async {
+    if (source.trim().isEmpty || target.trim().isEmpty) return false;
+    final english = _englishToIndonesian ? source : target;
+    final indonesia = _englishToIndonesian ? target : source;
+    await _loadSavedWords();
+    if (!mounted) return false;
+    if (_isSaved(source, target)) return false;
+    try {
+      await LearningStore.addWord(word: english, meaning: indonesia);
+    } catch (_) {
+      await _loadSavedWords();
+      if (_isSaved(source, target)) return false;
+      rethrow;
+    }
+    await _loadSavedWords();
+    return true;
   }
 
   // ==================================================
@@ -255,168 +321,69 @@ class _S05OcrReviewState extends State<S05OcrReview> {
     return '';
   }
 
-  String _wordId(String word) {
-    return 'scan:$_sourceCode:${word.toLowerCase()}';
-  }
-
-  String get _sentenceId => 'scan:sentence:$_sourceCode:'
-      '${_originalText.toLowerCase()}';
-
-  // ==================================================
-  // SIMPAN SATU KATA
-  // ==================================================
-
   Future<void> _saveWord(String word) async {
-    if (_saving) return;
-
+    if (_saving || !_ready) return;
     final meaning = _getMeaning(word);
-
     if (meaning.isEmpty) {
-      _showMessage(
-        'Arti kata belum tersedia. '
-        'Menunggu sistem penerjemahan.',
-      );
+      _showMessage('Arti kata belum tersedia. Menunggu sistem penerjemahan.');
       return;
     }
-
-    final id = _wordId(word);
-
-    if (_savedIds.contains(id)) {
-      _showMessage('Kata sudah disimpan.');
-      return;
-    }
-
     setState(() => _saving = true);
-
     try {
-      await LearningStore.saveWord(
-        StudyWord(
-          id: id,
-          word: word,
-          meaning: meaning,
-        ),
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        _savedIds.add(id);
-      });
-
-      _showMessage(
-        '"$word" berhasil disimpan ke Kosakata Saya.',
-      );
+      final added = await _persistPair(word, meaning);
+      _showMessage(added
+          ? '"$word" berhasil disimpan ke Library.'
+          : 'Kata sudah disimpan.');
     } catch (_) {
       _showMessage('Gagal menyimpan kosakata.');
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
+      if (mounted) setState(() => _saving = false);
     }
   }
-
-  // ==================================================
-  // SIMPAN SEMUA KATA YANG SUDAH ADA ARTINYA
-  // ==================================================
 
   Future<void> _saveAllWords() async {
-    if (_saving) return;
-
+    if (_saving || !_ready) return;
     final availableWords =
         _scannedWords.where((word) => _getMeaning(word).isNotEmpty).toList();
-
     if (availableWords.isEmpty) {
-      _showMessage(
-        'Belum ada arti kata yang tersedia.',
-      );
+      _showMessage('Belum ada arti kata yang tersedia.');
       return;
     }
-
     setState(() => _saving = true);
-
     int count = 0;
-
     try {
       for (final word in availableWords) {
-        final id = _wordId(word);
-
-        if (_savedIds.contains(id)) continue;
-
-        await LearningStore.saveWord(
-          StudyWord(
-            id: id,
-            word: word,
-            meaning: _getMeaning(word),
-          ),
-        );
-
-        _savedIds.add(id);
-        count++;
+        if (!mounted) return;
+        if (await _persistPair(word, _getMeaning(word))) count++;
       }
-
-      if (!mounted) return;
-
-      setState(() {});
-
-      _showMessage(
-        count == 0
-            ? 'Semua kata sudah disimpan.'
-            : '$count kata berhasil disimpan.',
-      );
+      _showMessage(count == 0
+          ? 'Semua kata sudah disimpan.'
+          : '$count kata berhasil disimpan.');
     } catch (_) {
-      _showMessage('Ada kata yang gagal disimpan.');
+      _showMessage(
+          '$count kata berhasil disimpan. Ada kata yang gagal disimpan.');
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
+      if (mounted) setState(() => _saving = false);
     }
   }
 
-  // ==================================================
-  // SIMPAN HASIL TERJEMAHAN KE FLASHCARD
-  // ==================================================
-
   Future<void> _saveSentence() async {
-    if (!_hasTranslation) {
+    if (_saving || !_ready || _sentenceSaved) return;
+    if (!_hasTranslation || _originalText.isEmpty) {
       _showMessage(
-        'Terjemahan belum tersedia. '
-        'Menunggu data/model penerjemahan.',
-      );
+          'Terjemahan belum tersedia. Menunggu data/model penerjemahan.');
       return;
     }
-
-    if (_saving || _sentenceSaved) return;
-
     setState(() => _saving = true);
-
     try {
-      await LearningStore.saveWord(
-        StudyWord(
-          id: _sentenceId,
-          word: _originalText,
-          meaning: _translatedText,
-        ),
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        _sentenceSaved = true;
-        _savedIds.add(_sentenceId);
-      });
-
-      _showMessage(
-        'Hasil scan berhasil disimpan '
-        'ke Kosakata Saya.',
-      );
+      final added = await _persistPair(_originalText, _translatedText);
+      _showMessage(added
+          ? 'Hasil scan berhasil disimpan ke Library.'
+          : 'Hasil scan sudah disimpan.');
     } catch (_) {
-      _showMessage(
-        'Gagal menyimpan hasil terjemahan.',
-      );
+      _showMessage('Gagal menyimpan hasil terjemahan.');
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -497,7 +464,7 @@ class _S05OcrReviewState extends State<S05OcrReview> {
           color: Colors.white,
           borderRadius: BorderRadius.circular(18),
           child: InkWell(
-            onTap: () => Navigator.of(context).maybePop(),
+            onTap: _saving ? null : _goBack,
             borderRadius: BorderRadius.circular(18),
             child: const SizedBox(
               width: 49,
@@ -656,16 +623,9 @@ class _S05OcrReviewState extends State<S05OcrReview> {
   // ==================================================
 
   void _toggleLanguageDirection() {
-    if (_speaking) {
-      _stopAudio();
-    }
-
-    setState(() {
-      _englishToIndonesian = !_englishToIndonesian;
-
-      // Status simpan kalimat mengikuti arah bahasa yang sedang dipilih.
-      _sentenceSaved = _savedIds.contains(_sentenceId);
-    });
+    if (_saving || !_ready) return;
+    _stopAudio();
+    setState(() => _englishToIndonesian = !_englishToIndonesian);
 
     _showMessage('Arah bahasa: $_sourceLanguage → $_targetLanguage');
   }
@@ -694,7 +654,7 @@ class _S05OcrReviewState extends State<S05OcrReview> {
           ),
           IconButton(
             tooltip: 'Arah bahasa',
-            onPressed: _toggleLanguageDirection,
+            onPressed: _saving || !_ready ? null : _toggleLanguageDirection,
             style: IconButton.styleFrom(
               backgroundColor: const Color(0xFFE9EEFF),
             ),
@@ -866,9 +826,13 @@ class _S05OcrReviewState extends State<S05OcrReview> {
           Row(
             children: [
               _circleButton(
-                icon: Icons.volume_up_rounded,
+                icon: _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
                 white: true,
                 onPressed: () {
+                  if (_speaking) {
+                    _stopAudio();
+                    return;
+                  }
                   if (!_hasTranslation) {
                     _showMessage(
                       'Belum ada hasil terjemahan '
@@ -908,7 +872,7 @@ class _S05OcrReviewState extends State<S05OcrReview> {
 
   Widget _buildWordCard(String word) {
     final meaning = _getMeaning(word);
-    final saved = _savedIds.contains(_wordId(word));
+    final saved = _isSaved(word, meaning);
 
     return Container(
       width: 143,
@@ -925,7 +889,7 @@ class _S05OcrReviewState extends State<S05OcrReview> {
           Align(
             alignment: Alignment.topRight,
             child: InkWell(
-              onTap: _saving ? null : () => _saveWord(word),
+              onTap: _saving || !_ready ? null : () => _saveWord(word),
               borderRadius: BorderRadius.circular(20),
               child: Container(
                 width: 30,
@@ -992,7 +956,8 @@ class _S05OcrReviewState extends State<S05OcrReview> {
               ),
             ),
             TextButton(
-              onPressed: _saving || words.isEmpty ? null : _saveAllWords,
+              onPressed:
+                  _saving || !_ready || words.isEmpty ? null : _saveAllWords,
               child: const Text(
                 'Simpan semua',
                 style: TextStyle(
@@ -1033,7 +998,7 @@ class _S05OcrReviewState extends State<S05OcrReview> {
         Expanded(
           flex: 4,
           child: OutlinedButton.icon(
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: _saving ? null : _goBack,
             icon: const Icon(
               Icons.camera_alt_outlined,
               size: 19,
@@ -1056,7 +1021,7 @@ class _S05OcrReviewState extends State<S05OcrReview> {
         Expanded(
           flex: 7,
           child: ElevatedButton.icon(
-            onPressed: _saving ? null : _saveSentence,
+            onPressed: _saving || !_ready ? null : _saveSentence,
             icon: Icon(
               _sentenceSaved
                   ? Icons.check_rounded
@@ -1112,7 +1077,12 @@ class _S05OcrReviewState extends State<S05OcrReview> {
 
           return Expanded(
             child: InkWell(
-              onTap: () => openTab(context, index),
+              onTap: _saving
+                  ? null
+                  : () async {
+                      await _stopAudio();
+                      if (mounted) openTab(context, index);
+                    },
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1158,39 +1128,42 @@ class _S05OcrReviewState extends State<S05OcrReview> {
   Widget build(BuildContext context) {
     final embedded = MainTabShell.isEmbedded(context);
 
-    return Scaffold(
-      backgroundColor: background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  20,
-                  18,
-                  20,
-                  25,
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        backgroundColor: background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    20,
+                    18,
+                    20,
+                    25,
+                  ),
+                  children: [
+                    _buildHeader(),
+                    const SizedBox(height: 22),
+                    _buildPhotoPreview(),
+                    const SizedBox(height: 17),
+                    _buildLanguageBar(),
+                    const SizedBox(height: 17),
+                    _buildOriginalCard(),
+                    const SizedBox(height: 17),
+                    _buildTranslationCard(),
+                    const SizedBox(height: 23),
+                    _buildLearnableWords(),
+                    const SizedBox(height: 23),
+                    _buildBottomActions(),
+                  ],
                 ),
-                children: [
-                  _buildHeader(),
-                  const SizedBox(height: 22),
-                  _buildPhotoPreview(),
-                  const SizedBox(height: 17),
-                  _buildLanguageBar(),
-                  const SizedBox(height: 17),
-                  _buildOriginalCard(),
-                  const SizedBox(height: 17),
-                  _buildTranslationCard(),
-                  const SizedBox(height: 23),
-                  _buildLearnableWords(),
-                  const SizedBox(height: 23),
-                  _buildBottomActions(),
-                ],
               ),
-            ),
-            if (!embedded) _buildBottomNavigation(),
-          ],
+              if (!embedded) _buildBottomNavigation(),
+            ],
+          ),
         ),
       ),
     );
@@ -1198,6 +1171,10 @@ class _S05OcrReviewState extends State<S05OcrReview> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    LearningStore.changes.removeListener(_onWordsChanged);
+    _audioGeneration++;
+    _loadGeneration++;
     _tts.stop();
     super.dispose();
   }
