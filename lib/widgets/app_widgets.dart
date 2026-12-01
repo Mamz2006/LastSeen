@@ -1,18 +1,5 @@
 import 'package:flutter/material.dart';
 
-// ==========================================
-// LASTSEEN - SHARED APP WIDGETS
-// ==========================================
-// - Mendukung Light Mode
-// - Mendukung Dark Mode
-// - Mengikuti tema global aplikasi
-// - Mempertahankan desain sebelumnya
-// ==========================================
-
-// ==========================================
-// SCREEN HEADER
-// ==========================================
-
 class ScreenHeader extends StatelessWidget {
   const ScreenHeader({
     super.key,
@@ -27,43 +14,26 @@ class ScreenHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final surfaceColor = isDark ? theme.colorScheme.surface : Colors.white;
-
-    final borderColor =
-        isDark ? theme.colorScheme.outline : const Color(0xFFE6EAF3);
-
-    final textColor =
-        isDark ? theme.colorScheme.onSurface : const Color(0xFF202640);
-
-    final mutedColor =
-        isDark ? theme.colorScheme.onSurfaceVariant : const Color(0xFF7B839B);
-
     return Row(
       children: [
         if (showBack) ...[
           GestureDetector(
-            onTap: onBack ??
-                () {
-                  Navigator.maybePop(context);
-                },
+            onTap: onBack ?? () => Navigator.pop(context),
             child: Container(
               width: 35,
               height: 31,
               decoration: BoxDecoration(
-                color: surfaceColor,
+                color: Colors.white,
                 border: Border.all(
-                  color: borderColor,
+                  color: const Color(0xFFE6EAF3),
                 ),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Center(
+              child: const Center(
                 child: Text(
                   '‹',
                   style: TextStyle(
-                    color: textColor,
+                    color: Color(0xFF202640),
                     fontSize: 20,
                     fontWeight: FontWeight.w700,
                   ),
@@ -73,27 +43,19 @@ class ScreenHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
         ],
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: mutedColor,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.5,
-            ),
+        Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF7B839B),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
           ),
         ),
       ],
     );
   }
 }
-
-// ==========================================
-// INFO CARD
-// ==========================================
 
 class InfoCard extends StatelessWidget {
   const InfoCard({
@@ -109,27 +71,13 @@ class InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final surfaceColor = isDark ? theme.colorScheme.surface : Colors.white;
-
-    final borderColor =
-        isDark ? theme.colorScheme.outline : const Color(0xFFE6EAF3);
-
-    final textColor =
-        isDark ? theme.colorScheme.onSurface : const Color(0xFF202640);
-
-    final mutedColor =
-        isDark ? theme.colorScheme.onSurfaceVariant : const Color(0xFF7B839B);
-
     final card = Container(
       width: double.infinity,
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: surfaceColor,
+        color: Colors.white,
         border: Border.all(
-          color: borderColor,
+          color: const Color(0xFFE6EAF3),
         ),
         borderRadius: BorderRadius.circular(17),
       ),
@@ -138,8 +86,8 @@ class InfoCard extends StatelessWidget {
         children: [
           Text(
             title,
-            style: TextStyle(
-              color: textColor,
+            style: const TextStyle(
+              color: Color(0xFF202640),
               fontSize: 14,
               fontWeight: FontWeight.w700,
             ),
@@ -147,19 +95,16 @@ class InfoCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             body,
-            style: TextStyle(
-              color: mutedColor,
+            style: const TextStyle(
+              color: Color(0xFF7B839B),
               fontSize: 12,
-              height: 1.4,
             ),
           ),
         ],
       ),
     );
 
-    if (onTap == null) {
-      return card;
-    }
+    if (onTap == null) return card;
 
     return GestureDetector(
       onTap: onTap,
@@ -167,10 +112,6 @@ class InfoCard extends StatelessWidget {
     );
   }
 }
-
-// ==========================================
-// STATUS CARD
-// ==========================================
 
 class StatusCard extends StatelessWidget {
   const StatusCard({
@@ -184,74 +125,33 @@ class StatusCard extends StatelessWidget {
   final Color bg;
   final Color fg;
 
-  // ======================================
-  // MENYESUAIKAN WARNA STATUS
-  // ======================================
-
-  Color _darkBackground(Color color) {
-    final hsl = HSLColor.fromColor(color);
-
-    return hsl
-        .withLightness(0.18)
-        .withSaturation(
-          hsl.saturation.clamp(0.0, 0.55).toDouble(),
-        )
-        .toColor();
-  }
-
-  Color _darkForeground(Color color) {
-    final hsl = HSLColor.fromColor(color);
-
-    return hsl
-        .withLightness(0.78)
-        .withSaturation(
-          hsl.saturation.clamp(0.0, 0.85).toDouble(),
-        )
-        .toColor();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final backgroundColor = isDark ? _darkBackground(bg) : bg;
-
-    final foregroundColor = isDark ? _darkForeground(fg) : fg;
-
-    final secondaryTextColor =
-        isDark ? theme.colorScheme.onSurface : const Color(0xFF202640);
-
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(
-        minHeight: 48,
-      ),
+      height: 48,
       padding: const EdgeInsets.symmetric(
         horizontal: 12,
-        vertical: 10,
       ),
       decoration: BoxDecoration(
-        color: backgroundColor,
+        color: bg,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                color: foregroundColor,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
+          Text(
+            text,
+            style: TextStyle(
+              color: fg,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(width: 8),
-          Text(
+          const Spacer(),
+          const Text(
             'Loading / Preview',
             style: TextStyle(
-              color: secondaryTextColor,
+              color: Color(0xFF202640),
               fontSize: 12,
               fontWeight: FontWeight.w400,
             ),
@@ -262,24 +162,9 @@ class StatusCard extends StatelessWidget {
   }
 }
 
-// ==========================================
-// STATE KIND
-// ==========================================
+enum StateKind { loading, error, success, info }
 
-enum StateKind {
-  loading,
-  error,
-  success,
-  info,
-}
-
-// ==========================================
-// STATE BANNER
-// ==========================================
-// Feedback kondisi loading, error,
-// success, dan informasi.
-// ==========================================
-
+/// Inline state feedback for real loading / error / success conditions.
 class StateBanner extends StatelessWidget {
   const StateBanner({
     super.key,
@@ -294,12 +179,9 @@ class StateBanner extends StatelessWidget {
   final String? action;
   final VoidCallback? onAction;
 
-  // ======================================
-  // WARNA LIGHT MODE
-  // ======================================
-
-  (Color, Color) _lightColors() {
-    return switch (kind) {
+  @override
+  Widget build(BuildContext context) {
+    final (bg, fg) = switch (kind) {
       StateKind.loading => (
           const Color(0xFFE9EEFF),
           const Color(0xFF4365E8),
@@ -317,38 +199,6 @@ class StateBanner extends StatelessWidget {
           const Color(0xFF7E66D9),
         ),
     };
-  }
-
-  // ======================================
-  // WARNA DARK MODE
-  // ======================================
-
-  (Color, Color) _darkColors() {
-    return switch (kind) {
-      StateKind.loading => (
-          const Color(0xFF242D52),
-          const Color(0xFF93A7FF),
-        ),
-      StateKind.error => (
-          const Color(0xFF3D2230),
-          const Color(0xFFFF91A5),
-        ),
-      StateKind.success => (
-          const Color(0xFF19382F),
-          const Color(0xFF55DDB0),
-        ),
-      StateKind.info => (
-          const Color(0xFF2D2548),
-          const Color(0xFFB7A6FF),
-        ),
-    };
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    final (bg, fg) = isDark ? _darkColors() : _lightColors();
 
     return Container(
       width: double.infinity,
@@ -362,10 +212,6 @@ class StateBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // ==================================
-          // LOADING INDICATOR
-          // ==================================
-
           if (kind == StateKind.loading) ...[
             SizedBox(
               width: 14,
@@ -377,11 +223,6 @@ class StateBanner extends StatelessWidget {
             ),
             const SizedBox(width: 10),
           ],
-
-          // ==================================
-          // STATUS MESSAGE
-          // ==================================
-
           Expanded(
             child: Text(
               text,
@@ -389,17 +230,10 @@ class StateBanner extends StatelessWidget {
                 color: fg,
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                height: 1.4,
               ),
             ),
           ),
-
-          // ==================================
-          // ACTION BUTTON
-          // ==================================
-
-          if (action != null) ...[
-            const SizedBox(width: 8),
+          if (action != null)
             GestureDetector(
               onTap: onAction,
               child: Text(
@@ -409,41 +243,26 @@ class StateBanner extends StatelessWidget {
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                   decoration: TextDecoration.underline,
-                  decorationColor: fg,
                 ),
               ),
             ),
-          ],
         ],
       ),
     );
   }
 }
 
-// ==========================================
-// SECTION LABEL
-// ==========================================
-
 class SectionLabel extends StatelessWidget {
-  const SectionLabel(
-    this.text, {
-    super.key,
-  });
+  const SectionLabel(this.text, {super.key});
 
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final textColor =
-        isDark ? theme.colorScheme.onSurface : const Color(0xFF1F2540);
-
     return Text(
       text,
-      style: TextStyle(
-        color: textColor,
+      style: const TextStyle(
+        color: Color(0xFF1F2540),
         fontSize: 14,
         fontWeight: FontWeight.w700,
       ),
