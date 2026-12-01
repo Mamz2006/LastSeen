@@ -6,11 +6,13 @@ import 'dart:ui';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
 
 import '../nav.dart';
+import '../services/settings_store.dart';
 import 's04b_camera_capture.dart';
 import 's05_ocr_review.dart';
 import 's06_import_document.dart';
@@ -88,6 +90,8 @@ class _S04SmartScanState extends State<S04SmartScan>
 
   String _sourceLanguage = 'English';
   String _targetLanguage = 'Indonesia';
+  late bool _defaultDirection;
+  bool _languageChosen = false;
 
   // ========================================
   // MINI ZOOM GLASS
@@ -136,6 +140,10 @@ class _S04SmartScanState extends State<S04SmartScan>
     super.initState();
 
     WidgetsBinding.instance.addObserver(this);
+    _defaultDirection = SettingsStore.notifier.value.defaultEnglishToIndonesian;
+    _applyDefaultDirection(_defaultDirection);
+    SettingsStore.notifier.addListener(_onSettingsChanged);
+    unawaited(_loadSettings());
   }
 
   @override
@@ -146,6 +154,10 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     if (_tabVisible != visible) {
       _tabVisible = visible;
+      if (visible && !_suspended && !_busy) {
+        _languageChosen = false;
+        _applyDefaultDirection(_defaultDirection);
+      }
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -996,10 +1008,44 @@ class _S04SmartScanState extends State<S04SmartScan>
   // BAHASA
   // ========================================
 
+  void _applyDefaultDirection(bool englishToIndonesian) {
+    _sourceLanguage = englishToIndonesian ? 'English' : 'Indonesia';
+    _targetLanguage = englishToIndonesian ? 'Indonesia' : 'English';
+  }
+
+  Future<void> _loadSettings() async {
+    try {
+      await SettingsStore.load();
+      if (mounted && !_disposing) _onSettingsChanged();
+    } catch (_) {
+      _showMessage('Pengaturan belum berhasil dimuat.');
+    }
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted || _disposing) return;
+    final direction = SettingsStore.notifier.value.defaultEnglishToIndonesian;
+    if (direction == _defaultDirection) return;
+    _defaultDirection = direction;
+    if (_busy || _suspended) return;
+    if (_languageChosen && _tabVisible) return;
+    setState(() => _applyDefaultDirection(direction));
+  }
+
+  Future<void> _scanHaptic() async {
+    if (!SettingsStore.notifier.value.hapticFeedback) return;
+    try {
+      await HapticFeedback.selectionClick();
+    } catch (_) {
+      // Getaran tidak boleh mengganggu OCR.
+    }
+  }
+
   void _swapLanguage() {
     if (_busy || _suspended) return;
 
     setState(() {
+      _languageChosen = true;
       final previous = _sourceLanguage;
 
       _sourceLanguage = _targetLanguage;
@@ -1011,9 +1057,10 @@ class _S04SmartScanState extends State<S04SmartScan>
     String source,
     String target,
   ) {
-    if (!mounted) return;
+    if (!mounted || _busy || _suspended) return;
 
     setState(() {
+      _languageChosen = true;
       _sourceLanguage = source;
       _targetLanguage = target;
     });
@@ -1328,15 +1375,19 @@ class _S04SmartScanState extends State<S04SmartScan>
   // ========================================
 
   Future<void> _openOcrResult(
-    String text,
-  ) async {
-    if (!mounted || text.trim().isEmpty) {
+    String text, {
+    String? imagePath,
+  }) async {
+    if (!mounted || _disposing || text.trim().isEmpty) {
       return;
     }
 
+    final englishToIndonesian = _sourceLanguage == 'English';
     final route = MaterialPageRoute<void>(
       builder: (_) => S05OcrReview(
         initialText: text,
+        imagePath: imagePath,
+        englishToIndonesian: englishToIndonesian,
       ),
     );
 
@@ -1717,6 +1768,8 @@ class _S04SmartScanState extends State<S04SmartScan>
       _error = null;
     });
 
+    unawaited(_scanHaptic());
+
     final recognizer = TextRecognizer(
       script: TextRecognitionScript.latin,
     );
@@ -1814,16 +1867,8 @@ class _S04SmartScanState extends State<S04SmartScan>
         return;
       }
 
-      // Hapus foto sementara setelah OCR selesai.
-      await _deleteTemporaryFile(croppedFile);
-
-      croppedFile = null;
-
-      await _deleteTemporaryFile(
-        File(photo.path),
-      );
-
-      photo = null;
+      // Foto crop dipertahankan sampai halaman hasil ditutup.
+      // Pembersihan tetap dilakukan di blok finally.
 
       if (!mounted ||
           _disposing ||
@@ -1844,7 +1889,7 @@ class _S04SmartScanState extends State<S04SmartScan>
 
       if (!mounted) return;
 
-      await _openOcrResult(text);
+      await _openOcrResult(text, imagePath: croppedFile.path);
     } catch (_) {
       _showMessage(
         'Gagal memindai teks. Coba lagi.',
@@ -1937,7 +1982,7 @@ class _S04SmartScanState extends State<S04SmartScan>
         return;
       }
 
-      await _openOcrResult(text);
+      await _openOcrResult(text, imagePath: photo.path);
     } catch (_) {
       _showMessage(
         'Gagal membaca foto dari galeri.',
@@ -2450,6 +2495,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     _zoomHideTimer?.cancel();
 
     WidgetsBinding.instance.removeObserver(this);
+    SettingsStore.notifier.removeListener(_onSettingsChanged);
 
     final controller = _camera;
 
