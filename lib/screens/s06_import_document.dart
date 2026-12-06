@@ -1,9 +1,23 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../nav.dart';
 import '../theme/theme_extensions.dart';
-import 's05_ocr_review.dart';
 import 's07_pdf_reader.dart';
+
+// ==========================================
+// LASTSEEN - IMPORT PDF
+//
+// - Khusus dokumen PDF.
+// - Tidak menggunakan data dummy.
+// - File Picker 13.4.1.
+// - Terhubung dengan S07 PDF Reader.
+// - Mendukung Light Mode dan Dark Mode.
+// - Upload foto tetap berada di Smart Scan.
+// ==========================================
 
 class S06ImportDocument extends StatefulWidget {
   const S06ImportDocument({super.key});
@@ -13,41 +27,52 @@ class S06ImportDocument extends StatefulWidget {
 }
 
 class _S06ImportDocumentState extends State<S06ImportDocument> {
+  // ==========================================
   // WARNA DARI TEMA TERPUSAT
+  // ==========================================
+
   AppThemeColors get colors => context.appColors;
+
+  // ==========================================
+  // STATE
+  // ==========================================
 
   bool _busy = false;
 
+  // Daftar PDF yang dipilih pengguna selama
+  // halaman Import PDF masih aktif.
+
+  final List<_RecentPdf> _recentFiles = [];
+
   // ==========================================
-  // IMPORT FOTO - SIMULASI
+  // NOTIFIKASI
   // ==========================================
-  Future<void> _importPhoto() async {
-    if (_busy) return;
 
-    setState(() {
-      _busy = true;
-    });
-
-    await Future.delayed(
-      const Duration(milliseconds: 600),
-    );
-
+  void _showMessage(String message) {
     if (!mounted) return;
 
-    setState(() {
-      _busy = false;
-    });
-
-    // MENUJU HALAMAN PERIKSA HASIL SCAN
-    pushScreen(
-      context,
-      const S05OcrReview(),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+        ),
+      );
   }
 
   // ==========================================
-  // IMPORT PDF - SIMULASI
+  // IMPORT PDF
+  //
+  // Menggunakan File Picker versi 13.4.1.
+  // Tidak menggunakan FilePicker.platform.
+  //
+  // Pengguna hanya dapat memilih dokumen PDF.
   // ==========================================
+
   Future<void> _importPdf() async {
     if (_busy) return;
 
@@ -55,124 +80,280 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       _busy = true;
     });
 
-    await Future.delayed(
-      const Duration(milliseconds: 600),
-    );
+    try {
+      // ======================================
+      // PEMILIHAN FILE PDF ASLI
+      // ======================================
 
+      final selected = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['pdf'],
+      );
+
+      // Pengguna membatalkan pemilihan file.
+
+      if (!mounted || selected == null) return;
+
+      // ======================================
+      // VALIDASI FORMAT
+      // ======================================
+
+      final name = selected.name;
+
+      if (!name.toLowerCase().endsWith('.pdf')) {
+        _showMessage(
+          'Format file tidak didukung. '
+          'Silakan pilih dokumen PDF.',
+        );
+
+        return;
+      }
+
+      // ======================================
+      // PEMERIKSAAN PLATFORM
+      //
+      // S07 versi sekarang membaca file
+      // berdasarkan path lokal.
+      //
+      // Flutter Web membutuhkan integrasi bytes
+      // pada PDF Reader.
+      // ======================================
+
+      if (kIsWeb) {
+        _showMessage(
+          'Pembacaan PDF melalui browser '
+          'belum tersedia. Gunakan aplikasi '
+          'Android untuk membuka dokumen.',
+        );
+
+        return;
+      }
+
+      final path = selected.path;
+
+      if (path == null || path.trim().isEmpty) {
+        _showMessage(
+          'Lokasi dokumen PDF tidak dapat dibaca.',
+        );
+
+        return;
+      }
+
+      // ======================================
+      // VALIDASI FILE
+      // ======================================
+
+      final file = File(path);
+
+      final exists = await file.exists();
+
+      if (!mounted) return;
+
+      if (!exists) {
+        _showMessage(
+          'Dokumen PDF tidak ditemukan.',
+        );
+
+        return;
+      }
+
+      final fileSize = await file.length();
+
+      if (!mounted) return;
+
+      if (fileSize <= 0) {
+        _showMessage(
+          'Dokumen PDF kosong atau tidak valid.',
+        );
+
+        return;
+      }
+
+      // ======================================
+      // DATA DOKUMEN ASLI
+      // ======================================
+
+      final document = _RecentPdf(
+        name: name,
+        path: path,
+        size: fileSize,
+      );
+
+      // ======================================
+      // SIMPAN KE DAFTAR FILE TERAKHIR
+      // ======================================
+
+      _rememberFile(document);
+
+      // ======================================
+      // MENUJU PDF READER
+      // ======================================
+
+      await _openPdfReader(document);
+    } catch (_) {
+      _showMessage(
+        'Gagal membuka dokumen PDF. '
+        'Silakan coba kembali.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  // ==========================================
+  // FILE TERAKHIR
+  //
+  // Tidak menggunakan nama file contoh.
+  // Tidak menggunakan data jumlah halaman palsu.
+  //
+  // Dokumen yang sama tidak ditampilkan
+  // berulang kali.
+  // ==========================================
+
+  void _rememberFile(_RecentPdf document) {
     if (!mounted) return;
 
     setState(() {
-      _busy = false;
-    });
+      _recentFiles.removeWhere(
+        (item) => item.path == document.path,
+      );
 
-    // MENUJU HALAMAN PDF READER
-    pushScreen(
-      context,
-      const S07PdfReader(),
+      _recentFiles.insert(0, document);
+
+      // Batasi daftar file terakhir menjadi
+      // maksimal lima dokumen.
+
+      if (_recentFiles.length > 5) {
+        _recentFiles.removeRange(
+          5,
+          _recentFiles.length,
+        );
+      }
+    });
+  }
+
+  // ==========================================
+  // BUKA PDF READER
+  // ==========================================
+
+  Future<void> _openPdfReader(
+    _RecentPdf document,
+  ) async {
+    if (!mounted) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => S07PdfReader(
+          filePath: document.path,
+          fileName: document.name,
+        ),
+      ),
     );
   }
 
   // ==========================================
-  // PILIH JENIS FILE
+  // BUKA KEMBALI FILE TERAKHIR
   // ==========================================
-  void _showImportOptions() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: colors.surface,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              24,
-              8,
-              24,
-              24,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Pilih jenis dokumen',
-                  style: TextStyle(
-                    color: colors.ink,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
 
-                const SizedBox(height: 20),
+  Future<void> _openRecentPdf(
+    _RecentPdf document,
+  ) async {
+    if (_busy) return;
 
-                // PILIH FOTO
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                  ),
-                  leading: Icon(
-                    Icons.photo_library_outlined,
-                    color: colors.primary,
-                    size: 25,
-                  ),
-                  title: Text(
-                    'Foto dari galeri',
-                    style: TextStyle(
-                      color: colors.ink,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  trailing: Icon(
-                    Icons.chevron_right_rounded,
-                    color: colors.muted,
-                  ),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _importPhoto();
-                  },
-                ),
+    setState(() {
+      _busy = true;
+    });
 
-                const SizedBox(height: 8),
+    try {
+      final file = File(document.path);
 
-                // PILIH PDF
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                  ),
-                  leading: Icon(
-                    Icons.picture_as_pdf_outlined,
-                    color: colors.primary,
-                    size: 25,
-                  ),
-                  title: Text(
-                    'Dokumen PDF',
-                    style: TextStyle(
-                      color: colors.ink,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  trailing: Icon(
-                    Icons.chevron_right_rounded,
-                    color: colors.muted,
-                  ),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _importPdf();
-                  },
-                ),
-              ],
-            ),
-          ),
+      final exists = await file.exists();
+
+      if (!mounted) return;
+
+      // File mungkin sudah dihapus atau
+      // dipindahkan dari penyimpanan perangkat.
+
+      if (!exists) {
+        setState(() {
+          _recentFiles.removeWhere(
+            (item) => item.path == document.path,
+          );
+        });
+
+        _showMessage(
+          'File sudah tidak tersedia. '
+          'Silakan pilih kembali dokumen PDF.',
         );
-      },
-    );
+
+        return;
+      }
+
+      final fileSize = await file.length();
+
+      if (!mounted) return;
+
+      if (fileSize <= 0) {
+        _showMessage(
+          'Dokumen PDF kosong atau tidak valid.',
+        );
+
+        return;
+      }
+
+      final updatedDocument = _RecentPdf(
+        name: document.name,
+        path: document.path,
+        size: fileSize,
+      );
+
+      _rememberFile(updatedDocument);
+
+      await _openPdfReader(updatedDocument);
+    } catch (_) {
+      _showMessage(
+        'Dokumen PDF tidak dapat dibuka kembali.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  // ==========================================
+  // FORMAT UKURAN FILE
+  // ==========================================
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) {
+      return '$bytes B';
+    }
+
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 
   // ==========================================
   // TOMBOL KEMBALI
   // ==========================================
+
   void _goBack() {
+    if (_busy) return;
+
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     } else {
@@ -181,100 +362,120 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   }
 
   // ==========================================
-  // NOTIFIKASI FILE CONTOH
-  // ==========================================
-  void _showDemoNotice() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'File terakhir masih berupa data contoh.',
-        ),
-      ),
-    );
-  }
-
-  // ==========================================
   // HALAMAN UTAMA
   // ==========================================
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: 500,
-                  ),
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(
-                      24,
-                      26,
-                      24,
-                      28,
+    final embedded = MainTabShell.isEmbedded(context);
+
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: 500,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // HEADER
-                        _buildHeader(),
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(
+                        24,
+                        26,
+                        24,
+                        28,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // ==========================
+                          // HEADER
+                          // ==========================
 
-                        const SizedBox(height: 28),
+                          _buildHeader(),
 
-                        // AREA UPLOAD UTAMA
-                        _buildUploadArea(),
+                          const SizedBox(height: 28),
 
-                        // LOADING
-                        if (_busy) ...[
-                          const SizedBox(height: 16),
-                          LinearProgressIndicator(
-                            color: colors.primary,
+                          // ==========================
+                          // AREA UPLOAD UTAMA
+                          // ==========================
+
+                          _buildUploadArea(),
+
+                          // ==========================
+                          // LOADING
+                          // ==========================
+
+                          if (_busy) ...[
+                            const SizedBox(height: 16),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: LinearProgressIndicator(
+                                color: colors.primary,
+                                backgroundColor: colors.selected,
+                                minHeight: 5,
+                              ),
+                            ),
+                          ],
+
+                          const SizedBox(height: 24),
+
+                          // ==========================
+                          // INFORMASI PDF
+                          // ==========================
+
+                          _buildTip(),
+
+                          const SizedBox(height: 32),
+
+                          // ==========================
+                          // JUDUL FILE TERAKHIR
+                          // ==========================
+
+                          Text(
+                            'File terakhir',
+                            style: TextStyle(
+                              color: colors.ink,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
+
+                          const SizedBox(height: 12),
+
+                          // ==========================
+                          // DAFTAR FILE PDF ASLI
+                          // ==========================
+
+                          _buildRecentFiles(),
                         ],
-
-                        const SizedBox(height: 24),
-
-                        // INFORMASI OCR
-                        _buildTip(),
-
-                        const SizedBox(height: 32),
-
-                        // JUDUL FILE TERAKHIR
-                        Text(
-                          'File terakhir',
-                          style: TextStyle(
-                            color: colors.ink,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // DAFTAR FILE TERAKHIR
-                        _buildRecentFiles(),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
 
-            // NAVIGASI BAWAH
-            _buildBottomNavigation(),
-          ],
+              // ==============================
+              // NAVIGASI BAWAH
+              // ==============================
+
+              if (!embedded) _buildBottomNavigation(),
+            ],
+          ),
         ),
       ),
     );
   }
 
   // ==========================================
-  // HEADER IMPORT DOKUMEN
+  // HEADER IMPORT PDF
   // ==========================================
+
   Widget _buildHeader() {
     return Row(
       children: [
@@ -288,7 +489,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
           ),
           child: InkWell(
             customBorder: const CircleBorder(),
-            onTap: _goBack,
+            onTap: _busy ? null : _goBack,
             child: SizedBox(
               height: 48,
               width: 48,
@@ -302,13 +503,27 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
         ),
         const SizedBox(width: 15),
         Expanded(
-          child: Text(
-            'Import dokumen',
-            style: TextStyle(
-              color: colors.ink,
-              fontSize: 27,
-              fontWeight: FontWeight.w700,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Import PDF',
+                style: TextStyle(
+                  color: colors.ink,
+                  fontSize: 27,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Baca dan terjemahkan dokumen',
+                style: TextStyle(
+                  color: colors.muted,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -317,63 +532,140 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
   // ==========================================
   // AREA UPLOAD UTAMA
+  //
+  // Ketuk area upload untuk langsung
+  // membuka File Picker khusus PDF.
+  //
+  // Tidak menggunakan bottom sheet
+  // pemilihan jenis dokumen.
   // ==========================================
+
   Widget _buildUploadArea() {
-    return Material(
-      color: colors.selected,
-      borderRadius: BorderRadius.circular(30),
-      child: InkWell(
-        onTap: _busy ? null : _showImportOptions,
+    return Semantics(
+      button: true,
+      enabled: !_busy,
+      label: 'Pilih dokumen PDF dari perangkat',
+      child: Material(
+        color: colors.selected,
         borderRadius: BorderRadius.circular(30),
-        child: CustomPaint(
-          foregroundPainter: _DashedBorderPainter(
-            color: colors.primary.withValues(alpha: 0.55),
-          ),
-          child: SizedBox(
-            width: double.infinity,
-            height: 226,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // IKON UPLOAD
-                Container(
-                  width: 75,
-                  height: 75,
-                  decoration: BoxDecoration(
-                    color: colors.brandPrimary,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Icon(
-                    Icons.upload_file_rounded,
-                    color: colors.white,
-                    size: 34,
-                  ),
+        child: InkWell(
+          onTap: _busy ? null : _importPdf,
+          borderRadius: BorderRadius.circular(30),
+          child: CustomPaint(
+            foregroundPainter: _DashedBorderPainter(
+              color: colors.primary.withValues(
+                alpha: 0.55,
+              ),
+            ),
+            child: SizedBox(
+              width: double.infinity,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 28,
                 ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    // ==========================
+                    // IKON UPLOAD PDF
+                    // ==========================
 
-                const SizedBox(height: 21),
+                    Container(
+                      width: 75,
+                      height: 75,
+                      decoration: BoxDecoration(
+                        color: colors.brandPrimary,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Center(
+                        child: _busy
+                            ? SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: CircularProgressIndicator(
+                                  color: colors.white,
+                                  strokeWidth: 2.5,
+                                ),
+                              )
+                            : Icon(
+                                Icons.upload_file_rounded,
+                                color: colors.white,
+                                size: 34,
+                              ),
+                      ),
+                    ),
 
-                // JUDUL
-                Text(
-                  'Pilih file dari perangkat',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: colors.ink,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                  ),
+                    const SizedBox(height: 21),
+
+                    // ==========================
+                    // JUDUL
+                    // ==========================
+
+                    Text(
+                      _busy ? 'Membuka dokumen...' : 'Pilih dokumen PDF',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: colors.ink,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+
+                    const SizedBox(height: 7),
+
+                    // ==========================
+                    // FORMAT FILE
+                    // ==========================
+
+                    Text(
+                      'Format yang didukung: .pdf',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: colors.muted,
+                        fontSize: 14,
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
+
+                    // ==========================
+                    // INDIKATOR AKSI UPLOAD
+                    // ==========================
+
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: _busy ? null : colors.primaryGradient,
+                        color: _busy ? colors.disabled : null,
+                        borderRadius: BorderRadius.circular(25),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.folder_open_rounded,
+                            color: colors.white,
+                            size: 19,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Pilih file PDF',
+                            style: TextStyle(
+                              color: colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-
-                const SizedBox(height: 7),
-
-                // FORMAT FILE
-                Text(
-                  'JPG, PNG, atau PDF',
-                  style: TextStyle(
-                    color: colors.muted,
-                    fontSize: 14,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -382,8 +674,11 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   }
 
   // ==========================================
-  // INFORMASI OCR
+  // INFORMASI PDF
+  //
+  // Tidak mengklaim OCR PDF sudah aktif.
   // ==========================================
+
   Widget _buildTip() {
     return Container(
       width: double.infinity,
@@ -400,16 +695,42 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
             color: colors.primary,
             size: 22,
           ),
-          SizedBox(width: 15),
+          const SizedBox(width: 15),
           Expanded(
-            child: Text(
-              'Pastikan teks tidak buram. '
-              'PDF hasil scan akan diproses OCR.',
-              style: TextStyle(
-                color: colors.ink,
-                fontSize: 14,
-                height: 1.5,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Tips memilih dokumen',
+                  style: TextStyle(
+                    color: colors.primary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  'Gunakan PDF yang memiliki teks '
+                  'yang dapat diseleksi untuk '
+                  'menggunakan fitur pemilihan teks.',
+                  style: TextStyle(
+                    color: colors.ink,
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  'PDF hasil scan dapat dibaca, '
+                  'tetapi pemilihan teks memerlukan '
+                  'OCR yang belum tersedia.',
+                  style: TextStyle(
+                    color: colors.muted,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -419,8 +740,16 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
   // ==========================================
   // FILE TERAKHIR
+  //
+  // Menampilkan dokumen yang benar-benar
+  // dipilih oleh pengguna.
   // ==========================================
+
   Widget _buildRecentFiles() {
+    if (_recentFiles.isEmpty) {
+      return _buildEmptyRecentFiles();
+    }
+
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 20,
@@ -436,23 +765,75 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       ),
       child: Column(
         children: [
-          // FILE PDF CONTOH
-          _recentFile(
-            icon: Icons.picture_as_pdf_outlined,
-            name: 'english-notes.pdf',
-            detail: '12 halaman',
-          ),
+          for (int index = 0; index < _recentFiles.length; index++) ...[
+            _recentFile(
+              document: _recentFiles[index],
+            ),
+            if (index < _recentFiles.length - 1)
+              Divider(
+                height: 1,
+                color: colors.border,
+              ),
+          ],
+        ],
+      ),
+    );
+  }
 
-          Divider(
-            height: 1,
-            color: colors.border,
-          ),
+  // ==========================================
+  // EMPTY STATE FILE TERAKHIR
+  // ==========================================
 
-          // FILE FOTO CONTOH
-          _recentFile(
-            icon: Icons.image_outlined,
-            name: 'menu-cafe.jpg',
-            detail: 'Foto',
+  Widget _buildEmptyRecentFiles() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: 22,
+        vertical: 26,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(
+          color: colors.border,
+          width: 1.3,
+        ),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: colors.selected,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Icon(
+              Icons.folder_open_rounded,
+              color: colors.primary,
+              size: 29,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Belum ada dokumen',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.ink,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Dokumen PDF yang kamu pilih '
+            'akan muncul di sini.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.muted,
+              fontSize: 12,
+              height: 1.5,
+            ),
           ),
         ],
       ),
@@ -462,55 +843,80 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   // ==========================================
   // ITEM FILE TERAKHIR
   // ==========================================
+
   Widget _recentFile({
-    required IconData icon,
-    required String name,
-    required String detail,
+    required _RecentPdf document,
   }) {
-    return InkWell(
-      onTap: _showDemoNotice,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          vertical: 16,
-        ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              color: colors.primary,
-              size: 24,
-            ),
-            const SizedBox(width: 17),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: colors.ink,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    detail,
-                    style: TextStyle(
-                      color: colors.muted,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
+    return Material(
+      color: colors.transparent,
+      child: InkWell(
+        onTap: _busy ? null : () => _openRecentPdf(document),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            vertical: 16,
+          ),
+          child: Row(
+            children: [
+              // ==============================
+              // IKON PDF
+              // ==============================
+
+              Container(
+                width: 45,
+                height: 45,
+                decoration: BoxDecoration(
+                  color: colors.errorBackground,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.picture_as_pdf_outlined,
+                  color: colors.error,
+                  size: 24,
+                ),
               ),
-            ),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: colors.muted,
-              size: 22,
-            ),
-          ],
+
+              const SizedBox(width: 15),
+
+              // ==============================
+              // INFORMASI FILE
+              // ==============================
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      document.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.ink,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'PDF · ${_formatFileSize(document.size)}',
+                      style: TextStyle(
+                        color: colors.muted,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(width: 8),
+
+              Icon(
+                Icons.chevron_right_rounded,
+                color: colors.muted,
+                size: 22,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -518,7 +924,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
   // ==========================================
   // NAVIGASI BAWAH
+  //
+  // Desain navigasi asli dipertahankan.
   // ==========================================
+
   Widget _buildBottomNavigation() {
     const icons = [
       Icons.translate_rounded,
@@ -559,12 +968,15 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
             return Expanded(
               child: InkWell(
-                onTap: () => openTab(context, index),
+                onTap: _busy ? null : () => openTab(context, index),
                 borderRadius: BorderRadius.circular(15),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // ==========================
                     // IKON NAVIGASI
+                    // ==========================
+
                     Container(
                       width: 49,
                       height: 35,
@@ -581,7 +993,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
                     const SizedBox(height: 5),
 
+                    // ==========================
                     // LABEL NAVIGASI
+                    // ==========================
+
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
@@ -606,10 +1021,32 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 }
 
 // ==========================================
+// MODEL FILE PDF TERAKHIR
+//
+// Data berdasarkan dokumen asli
+// yang dipilih pengguna.
+// ==========================================
+
+class _RecentPdf {
+  const _RecentPdf({
+    required this.name,
+    required this.path,
+    required this.size,
+  });
+
+  final String name;
+  final String path;
+  final int size;
+}
+
+// ==========================================
 // BORDER PUTUS-PUTUS AREA UPLOAD
 // ==========================================
+
 class _DashedBorderPainter extends CustomPainter {
-  const _DashedBorderPainter({required this.color});
+  const _DashedBorderPainter({
+    required this.color,
+  });
 
   final Color color;
 
@@ -650,7 +1087,9 @@ class _DashedBorderPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) {
+  bool shouldRepaint(
+    covariant _DashedBorderPainter oldDelegate,
+  ) {
     return oldDelegate.color != color;
   }
 }

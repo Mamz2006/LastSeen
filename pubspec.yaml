@@ -30,6 +30,7 @@ dependencies:
   # PDF Reader & Document Import
   syncfusion_flutter_pdfviewer: ^35.2.15
   file_picker: ^13.4.1
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:
