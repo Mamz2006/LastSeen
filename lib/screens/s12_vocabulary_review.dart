@@ -12,24 +12,45 @@ import 's13_vocabulary.dart';
 
 // ==============================================
 // LASTSEEN - VOCABULARY REVIEW
+// ==============================================
 //
-// - Menggunakan LearningStore
-// - Tidak menggunakan data dummy
-// - Target mengikuti pilihan pengguna
-// - Statistik berdasarkan aktivitas nyata
-// - Pelafalan menggunakan Flutter TTS
-// - Auto Play Audio mengikuti SettingsStore
-// - Kecepatan TTS mengikuti SettingsStore
-// - Mendukung Light Mode dan Dark Mode
+// FITUR:
+// - Menggunakan LearningStore.
+// - Tidak menggunakan data dummy.
+// - Target mengikuti pilihan pengguna.
+// - Statistik berdasarkan aktivitas nyata.
+// - Pelafalan menggunakan Flutter TTS.
+// - Auto Play Audio mengikuti SettingsStore.
+// - Kecepatan TTS mengikuti SettingsStore.
+// - Mendukung Light Mode dan Dark Mode.
+//
+// UPDATE UX:
+// - Kata Inggris dan arti Indonesia langsung tampil.
+// - Tidak perlu menekan Lihat Jawaban.
+// - Tidak perlu membalik Flashcard.
+// - Simbol IPA disembunyikan dari tampilan.
+// - Data pronunciation tetap disimpan.
+// - Audio Inggris dan Indonesia terpisah.
+// - Contoh kalimat langsung tampil jika tersedia.
+// - Tombol Lagi, Sulit, dan Hafal langsung tersedia.
+// - Animasi pergantian kosakata dipertahankan.
+//
+// UPDATE STABILITAS:
+// - Pencegahan audio bertabrakan.
+// - Validasi sesi audio asynchronous.
+// - Pencegahan navigasi ganda.
+// - Penghentian audio saat halaman tidak aktif.
+// - Sinkronisasi LearningStore diperkuat.
+// - Menangani perubahan data saat menyimpan.
+//
+// Tidak mengubah LearningStore dan SettingsStore.
+// Tidak menggunakan model AI atau backend.
 // ==============================================
 
 class S12VocabularyReview extends StatefulWidget {
   final int initialFilter;
 
-  const S12VocabularyReview({
-    super.key,
-    this.initialFilter = 0,
-  });
+  const S12VocabularyReview({super.key, this.initialFilter = 0});
 
   @override
   State<S12VocabularyReview> createState() => _S12VocabularyReviewState();
@@ -50,63 +71,164 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   final FlutterTts _flutterTts = FlutterTts();
 
   // ==========================================
-  // STATE
+  // STATE DATA BELAJAR
   // ==========================================
 
   LearningSnapshot? _data;
 
   bool _loading = true;
   bool _saving = false;
-  bool _flipped = false;
   bool _pickerOpen = false;
-  bool _speaking = false;
   bool _loadFailed = false;
+
   bool _visible = true;
+  bool _appActive = true;
+
+  bool _openingLibrary = false;
+  bool _navigationBusy = false;
+  bool _allowExit = false;
+
+  bool _reloadPending = false;
 
   late int _selectedFilter;
 
   int _currentIndex = 0;
   int _loadGeneration = 0;
-  int _speechGeneration = 0;
 
   Timer? _reloadTimer;
 
-  bool _appActive = true;
-  bool _openingLibrary = false;
+  // ==========================================
+  // STATE AUDIO
+  //
+  // Bahasa audio dibedakan agar tombol
+  // speaker Inggris dan Indonesia memiliki
+  // indikator pemutaran masing-masing.
+  // ==========================================
+
+  bool _speaking = false;
+
+  String? _speakingLanguage;
+
+  int _speechGeneration = 0;
 
   int _autoSpeechGeneration = 0;
 
+  String? _lastAutoSpeechKey;
+
   // ==========================================
-  // AUTO PLAY AUDIO
+  // ANTREAN OPERASI AUDIO
+  //
+  // Operasi stop dan konfigurasi TTS
+  // dijalankan secara berurutan.
+  //
+  // Pemutaran audio tidak menahan antrean,
+  // sehingga pengguna tetap dapat menghentikan
+  // audio atau mengganti kosakata.
   // ==========================================
 
-  void _scheduleAutoSpeech() {
-    final generation = ++_autoSpeechGeneration;
+  Future<void> _audioQueue = Future<void>.value();
 
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) async {
-        if (!mounted ||
-            generation != _autoSpeechGeneration ||
-            !_visible ||
-            !_appActive ||
-            _openingLibrary ||
-            _pickerOpen ||
-            _loading ||
-            _saving ||
-            _loadFailed ||
-            _data?.dailyGoal == null ||
-            ModalRoute.of(context)?.isCurrent == false ||
-            !SettingsStore.notifier.value.autoPlayAudio) {
-          return;
-        }
+  Future<void> _queueAudio(Future<void> Function() operation) {
+    final result = _audioQueue.then<void>((_) => operation());
 
-        final word = _currentWord;
-
-        if (word != null && !_speaking) {
-          await _speakWord(word);
-        }
+    _audioQueue = result.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        debugPrint('Operasi audio gagal: $error');
       },
     );
+
+    return result;
+  }
+
+  // ==========================================
+  // VALIDASI HALAMAN AKTIF
+  // ==========================================
+
+  bool get _isPageActive {
+    if (!mounted || !_visible || !_appActive) {
+      return false;
+    }
+
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  // ==========================================
+  // VALIDASI INTERAKSI
+  // ==========================================
+
+  bool get _interactionLocked {
+    return _saving || _pickerOpen || _openingLibrary || _navigationBusy;
+  }
+
+  bool get _canInteract {
+    return _isPageActive && !_interactionLocked && !_loading && !_loadFailed;
+  }
+
+  // ==========================================
+  // VALIDASI AUDIO
+  // ==========================================
+
+  bool get _canPlayAudio {
+    return _canInteract && _data?.dailyGoal != null && _currentWord != null;
+  }
+
+  // ==========================================
+  // IDENTITAS KOSAKATA AKTIF
+  //
+  // Menggunakan ID, kata, dan arti.
+  // Jika isi kosakata diedit, identitas
+  // audio juga dianggap berubah.
+  // ==========================================
+
+  String? _wordKey(StudyWord? word) {
+    if (word == null) return null;
+
+    return '${word.id}\u0000'
+        '${word.word}\u0000'
+        '${word.meaning}';
+  }
+
+  // ==========================================
+  // AUTO PLAY AUDIO
+  //
+  // Karena Inggris dan Indonesia langsung
+  // tampil, Auto Play membaca kata Inggris.
+  //
+  // Audio Indonesia tetap dapat diputar
+  // melalui tombol speaker Indonesia.
+  //
+  // Kata yang sama tidak otomatis diputar
+  // berulang hanya karena data dimuat ulang.
+  // ==========================================
+
+  void _scheduleAutoSpeech({bool force = false}) {
+    final generation = ++_autoSpeechGeneration;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _autoSpeechGeneration ||
+          !_canPlayAudio ||
+          !SettingsStore.notifier.value.autoPlayAudio) {
+        return;
+      }
+
+      final word = _currentWord;
+
+      if (word == null || _speaking) {
+        return;
+      }
+
+      final key = _wordKey(word);
+
+      if (!force && key == _lastAutoSpeechKey) {
+        return;
+      }
+
+      _lastAutoSpeechKey = key;
+
+      unawaited(_speakWord(word, language: 'en-US', automatic: true));
+    });
   }
 
   // ==========================================
@@ -119,13 +241,17 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     _selectedFilter = widget.initialFilter.clamp(0, 2).toInt();
 
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+
+    _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+
     WidgetsBinding.instance.addObserver(this);
 
-    LearningStore.changes.addListener(
-      _onLearningChanged,
-    );
+    LearningStore.changes.addListener(_onLearningChanged);
 
-    _reload();
+    SettingsStore.notifier.addListener(_onSettingsChanged);
+
+    unawaited(_reload());
   }
 
   @override
@@ -138,33 +264,32 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       _visible = visible;
 
       if (!visible) {
-        _stopSpeaking();
+        unawaited(_stopSpeaking());
       } else {
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) {
-            if (mounted && _visible && !_saving) {
-              _reload();
-            }
-          },
-        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _visible && !_interactionLocked) {
+            unawaited(_reload());
+          }
+        });
       }
     }
   }
 
   @override
-  void didChangeAppLifecycleState(
-    AppLifecycleState state,
-  ) {
+  void didChangeAppLifecycleState(AppLifecycleState state) {
     _appActive = state == AppLifecycleState.resumed;
 
     if (_appActive) {
-      if (!_saving) {
-        _reload();
+      if (!_interactionLocked) {
+        unawaited(_reload());
+      } else {
+        _reloadPending = true;
       }
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.detached) {
-      _stopSpeaking();
+    } else {
+      // Termasuk paused, inactive,
+      // hidden, dan detached.
+
+      unawaited(_stopSpeaking());
     }
   }
 
@@ -172,18 +297,51 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
 
-    LearningStore.changes.removeListener(
-      _onLearningChanged,
-    );
+    LearningStore.changes.removeListener(_onLearningChanged);
+
+    SettingsStore.notifier.removeListener(_onSettingsChanged);
 
     _reloadTimer?.cancel();
 
     _loadGeneration++;
     _speechGeneration++;
+    _autoSpeechGeneration++;
 
-    _flutterTts.stop();
+    // Hentikan audio setelah operasi konfigurasi
+    // sebelumnya selesai atau dibatalkan.
+
+    unawaited(
+      _queueAudio(() async {
+        try {
+          await _flutterTts.stop();
+        } catch (_) {
+          // Audio tidak mengganggu disposal.
+        }
+      }),
+    );
 
     super.dispose();
+  }
+
+  // ==========================================
+  // SINKRONISASI SETTINGS
+  //
+  // Auto Play tidak dijalankan jika pengguna
+  // telah menonaktifkannya.
+  //
+  // Speech rate terbaru dibaca sebelum
+  // setiap pemutaran audio.
+  // ==========================================
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+
+    final settings = SettingsStore.notifier.value;
+
+    if (!settings.autoPlayAudio) {
+      _autoSpeechGeneration++;
+      _lastAutoSpeechKey = null;
+    }
   }
 
   // ==========================================
@@ -191,18 +349,42 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
 
   void _onLearningChanged() {
-    if (!mounted || _saving) return;
+    if (!mounted) return;
+
+    if (_interactionLocked) {
+      _reloadPending = true;
+      return;
+    }
 
     _reloadTimer?.cancel();
 
-    _reloadTimer = Timer(
-      const Duration(milliseconds: 120),
-      () {
-        if (mounted && !_saving) {
-          _reload();
-        }
-      },
-    );
+    _reloadTimer = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+
+      if (_interactionLocked) {
+        _reloadPending = true;
+        return;
+      }
+
+      unawaited(_reload());
+    });
+  }
+
+  // ==========================================
+  // PROSES RELOAD TERTUNDA
+  //
+  // Perubahan LearningStore selama proses
+  // review atau navigasi tidak diabaikan.
+  // ==========================================
+
+  Future<void> _flushPendingReload() async {
+    if (!mounted || _interactionLocked || !_reloadPending) {
+      return;
+    }
+
+    _reloadPending = false;
+
+    await _reload();
   }
 
   // ==========================================
@@ -211,10 +393,11 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   Future<bool> _reload({
     bool preserveCurrentWord = true,
+    bool autoSpeech = true,
   }) async {
-    final generation = ++_loadGeneration;
+    if (!mounted) return false;
 
-    final previousWord = _currentWord;
+    final generation = ++_loadGeneration;
 
     try {
       final snapshot = await LearningStore.load();
@@ -222,6 +405,16 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       if (!mounted || generation != _loadGeneration) {
         return false;
       }
+
+      // Ambil kartu aktif saat hasil load tiba.
+      // Mencegah reload mengembalikan pengguna
+      // ke kartu sebelumnya saat berganti kartu.
+
+      final previousWord = _currentWord;
+
+      final previousKey = _wordKey(previousWord);
+
+      final previousGoal = _data?.dailyGoal;
 
       setState(() {
         _data = snapshot;
@@ -232,8 +425,6 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
         if (words.isEmpty) {
           _currentIndex = 0;
-          _flipped = false;
-
           return;
         }
 
@@ -250,30 +441,32 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         } else {
           _currentIndex = _currentIndex.clamp(0, words.length - 1).toInt();
         }
-
-        final current = _currentWord;
-
-        if (current?.id != previousWord?.id ||
-            current?.word != previousWord?.word ||
-            current?.meaning != previousWord?.meaning) {
-          _flipped = false;
-        }
       });
 
-      final current = _currentWord;
+      final currentKey = _wordKey(_currentWord);
 
-      if (current?.id != previousWord?.id ||
-          current?.word != previousWord?.word ||
-          current?.meaning != previousWord?.meaning) {
+      final wordChanged = currentKey != previousKey;
+
+      final goalChanged = previousGoal != _data?.dailyGoal;
+
+      if (wordChanged || goalChanged) {
+        _lastAutoSpeechKey = null;
+
         await _stopSpeaking();
 
-        if (mounted && generation == _loadGeneration) {
-          _scheduleAutoSpeech();
+        if (!mounted || generation != _loadGeneration) {
+          return false;
         }
       }
 
+      if (autoSpeech && !_interactionLocked && _data?.dailyGoal != null) {
+        _scheduleAutoSpeech();
+      }
+
       return mounted && generation == _loadGeneration;
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Gagal memuat kosakata: $error');
+
       if (!mounted || generation != _loadGeneration) {
         return false;
       }
@@ -283,9 +476,14 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         _loadFailed = true;
       });
 
-      _showMessage(
-        'Gagal memuat kosakata. Silakan coba lagi.',
-      );
+      await _stopSpeaking();
+
+      if (mounted && generation == _loadGeneration && _isPageActive) {
+        _showMessage(
+          'Gagal memuat kosakata. '
+          'Silakan coba lagi.',
+        );
+      }
 
       return false;
     }
@@ -296,12 +494,18 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
 
   Future<void> _retryLoad() async {
-    if (_loading || _saving) return;
+    if (!mounted || _loading || _interactionLocked) {
+      return;
+    }
 
     setState(() {
       _loading = true;
       _loadFailed = false;
     });
+
+    await _stopSpeaking();
+
+    if (!mounted) return;
 
     await _reload();
   }
@@ -311,7 +515,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
 
   void _showMessage(String message) {
-    if (!mounted) return;
+    if (!mounted || !_isPageActive) return;
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -333,51 +537,59 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
 
   Future<void> _chooseGoal() async {
-    if (_pickerOpen || _saving) return;
+    if (!_canInteract) return;
 
     setState(() {
       _pickerOpen = true;
     });
 
+    _reloadTimer?.cancel();
+    _loadGeneration++;
+
     try {
       final existing = await LearningStore.getDailyGoal();
 
-      if (!mounted) return;
+      if (!mounted || !_isPageActive) {
+        return;
+      }
 
       if (existing != null) {
-        await _reload();
-
+        await _reload(autoSpeech: false);
         return;
       }
 
       await _stopSpeaking();
 
+      if (!mounted || !_isPageActive) {
+        return;
+      }
+
+      final selected = await showDailyGoalPicker(context);
+
+      if (!mounted || selected == null) {
+        return;
+      }
+
+      await LearningStore.chooseGoalOnce(selected);
+
       if (!mounted) return;
 
-      final selected = await showDailyGoalPicker(
-        context,
-      );
+      await _reload(autoSpeech: false);
+    } catch (error) {
+      debugPrint('Gagal menyimpan target belajar: $error');
 
-      if (!mounted || selected == null) return;
-
-      await LearningStore.chooseGoalOnce(
-        selected,
-      );
-
-      if (!mounted) return;
-
-      await _reload();
-    } catch (_) {
-      _showMessage(
-        'Gagal menyimpan target belajar.',
-      );
+      _showMessage('Gagal menyimpan target belajar.');
     } finally {
       if (mounted) {
         setState(() {
           _pickerOpen = false;
         });
 
-        _scheduleAutoSpeech();
+        await _flushPendingReload();
+
+        if (mounted) {
+          _scheduleAutoSpeech();
+        }
       }
     }
   }
@@ -390,19 +602,11 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     final words = _data?.words ?? const <StudyWord>[];
 
     if (_selectedFilter == 1) {
-      return words
-          .where(
-            (word) => word.level == WordLevel.review,
-          )
-          .toList();
+      return words.where((word) => word.level == WordLevel.review).toList();
     }
 
     if (_selectedFilter == 2) {
-      return words
-          .where(
-            (word) => word.level == WordLevel.mastered,
-          )
-          .toList();
+      return words.where((word) => word.level == WordLevel.mastered).toList();
     }
 
     return words;
@@ -425,23 +629,41 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   }
 
   // ==========================================
+  // AUDIO SETELAH PERGANTIAN KARTU
+  //
+  // Batalkan audio lama sebelum menjalankan
+  // Auto Play untuk kosakata yang baru.
+  // ==========================================
+
+  void _refreshCardAudio() {
+    _lastAutoSpeechKey = null;
+
+    // Stop dimasukkan ke antrean terlebih
+    // dahulu. Audio baru akan menunggu
+    // operasi stop sebelumnya.
+
+    unawaited(_stopSpeaking());
+
+    _scheduleAutoSpeech();
+  }
+
+  // ==========================================
   // GANTI FILTER
   // ==========================================
 
   void _changeFilter(int filter) {
-    if (_saving || _loadFailed) return;
+    if (!_canInteract) return;
 
-    if (filter == _selectedFilter) return;
-
-    _stopSpeaking();
+    if (filter < 0 || filter > 2 || filter == _selectedFilter) {
+      return;
+    }
 
     setState(() {
       _selectedFilter = filter;
       _currentIndex = 0;
-      _flipped = false;
     });
 
-    _scheduleAutoSpeech();
+    _refreshCardAudio();
   }
 
   // ==========================================
@@ -449,21 +671,17 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
 
   void _previousCard() {
-    if (_saving || _loadFailed) return;
+    if (!_canInteract) return;
 
     final words = _filteredWords;
 
     if (words.length <= 1) return;
 
-    _stopSpeaking();
-
     setState(() {
       _currentIndex = (_currentIndex - 1 + words.length) % words.length;
-
-      _flipped = false;
     });
 
-    _scheduleAutoSpeech();
+    _refreshCardAudio();
   }
 
   // ==========================================
@@ -471,137 +689,285 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
 
   void _nextCard() {
-    if (_saving || _loadFailed) return;
+    if (!_canInteract) return;
 
     final words = _filteredWords;
 
     if (words.length <= 1) return;
 
-    _stopSpeaking();
-
     setState(() {
       _currentIndex = (_currentIndex + 1) % words.length;
-
-      _flipped = false;
     });
 
-    _scheduleAutoSpeech();
+    _refreshCardAudio();
   }
 
   // ==========================================
-  // BALIK FLASHCARD
-  // ==========================================
-
-  void _flipCard() {
-    if (_saving || _loadFailed || _currentWord == null) {
-      return;
-    }
-
-    _stopSpeaking();
-
-    setState(() {
-      _flipped = !_flipped;
-    });
-
-    _scheduleAutoSpeech();
-  }
-
-  // ==========================================
-  // TEXT TO SPEECH
+  // HENTIKAN AUDIO
+  //
+  // Batalkan sesi lama secara langsung.
+  // Operasi stop dilakukan melalui antrean
+  // agar tidak bertabrakan dengan audio baru.
   // ==========================================
 
   Future<void> _stopSpeaking() async {
     _speechGeneration++;
     _autoSpeechGeneration++;
 
-    if (mounted && _speaking) {
+    if (mounted && (_speaking || _speakingLanguage != null)) {
       setState(() {
         _speaking = false;
+        _speakingLanguage = null;
       });
     }
 
     try {
-      await _flutterTts.stop();
-    } catch (_) {
-      // Audio tidak mengganggu fungsi review.
+      await _queueAudio(() async {
+        await _flutterTts.stop();
+      });
+    } catch (error) {
+      debugPrint('Gagal menghentikan pelafalan: $error');
     }
   }
 
-  Future<void> _speakWord(StudyWord word) async {
-    if (_saving || _loadFailed || !_visible || !_appActive || _openingLibrary) {
+  // ==========================================
+  // VALIDASI SESI AUDIO
+  //
+  // Diperiksa setelah setiap operasi async.
+  //
+  // Audio lama tidak boleh diputar setelah:
+  // - Pengguna mengganti kosakata.
+  // - Pengguna mengganti filter.
+  // - Pengguna membuka halaman lain.
+  // - Aplikasi masuk background.
+  // - Pengguna menekan speaker lain.
+  // ==========================================
+
+  bool _isSpeechCurrent({
+    required int generation,
+    required String wordKey,
+    required bool automatic,
+  }) {
+    if (!mounted ||
+        generation != _speechGeneration ||
+        !_canPlayAudio ||
+        _wordKey(_currentWord) != wordKey) {
+      return false;
+    }
+
+    if (automatic && !SettingsStore.notifier.value.autoPlayAudio) {
+      return false;
+    }
+
+    return true;
+  }
+
+  // ==========================================
+  // RESET INDIKATOR AUDIO
+  //
+  // Hanya sesi audio yang masih berlaku
+  // yang boleh mengubah indikator speaker.
+  // ==========================================
+
+  void _finishSpeech(int generation) {
+    if (!mounted || generation != _speechGeneration) {
       return;
     }
 
-    if (_speaking) {
-      await _stopSpeaking();
+    setState(() {
+      _speaking = false;
+      _speakingLanguage = null;
+    });
+  }
+
+  // ==========================================
+  // PEMUTARAN AUDIO
+  //
+  // Pemutaran ditunggu di luar antrean
+  // konfigurasi agar operasi stop tetap
+  // dapat berjalan ketika audio diputar.
+  // ==========================================
+
+  Future<void> _waitForSpeech({
+    required Future<dynamic> playback,
+    required int generation,
+  }) async {
+    try {
+      final result = await playback;
+
+      if (result == 0 && mounted && generation == _speechGeneration) {
+        _showMessage('Pelafalan tidak dapat diputar.');
+      }
+    } catch (error) {
+      debugPrint('Gagal memutar pelafalan: $error');
+
+      if (mounted && generation == _speechGeneration) {
+        _showMessage('Pelafalan tidak dapat diputar.');
+      }
+    } finally {
+      _finishSpeech(generation);
+    }
+  }
+
+  // ==========================================
+  // TEXT TO SPEECH
+  //
+  // en-US = kata Bahasa Inggris.
+  // id-ID = arti Bahasa Indonesia.
+  //
+  // Tombol speaker yang sedang aktif
+  // berfungsi sebagai tombol Stop.
+  //
+  // Menekan speaker bahasa lain akan
+  // menghentikan audio sebelumnya.
+  // ==========================================
+
+  Future<void> _speakWord(
+    StudyWord word, {
+    required String language,
+    bool automatic = false,
+  }) async {
+    if (!_canPlayAudio) return;
+
+    if (language != 'en-US' && language != 'id-ID') {
+      return;
+    }
+
+    final key = _wordKey(word);
+
+    if (key == null || key != _wordKey(_currentWord)) {
+      return;
+    }
+
+    if (automatic && !SettingsStore.notifier.value.autoPlayAudio) {
+      return;
+    }
+
+    // Speaker yang sama ditekan kembali:
+    // hentikan audio.
+
+    if (_speaking && _speakingLanguage == language) {
+      if (!automatic) {
+        await _stopSpeaking();
+      }
 
       return;
     }
 
-    final text = _flipped ? word.meaning.trim() : word.word.trim();
-
-    final language = _flipped ? 'id-ID' : 'en-US';
+    final text = language == 'id-ID' ? word.meaning.trim() : word.word.trim();
 
     if (text.isEmpty) return;
+
+    // Batalkan Auto Play yang belum berjalan
+    // ketika pengguna memutar audio manual.
+
+    _autoSpeechGeneration++;
 
     final generation = ++_speechGeneration;
 
     setState(() {
       _speaking = true;
+      _speakingLanguage = language;
     });
 
+    bool playbackStarted = false;
+
+    bool isCurrent() {
+      return _isSpeechCurrent(
+        generation: generation,
+        wordKey: key,
+        automatic: automatic,
+      );
+    }
+
     try {
-      await _flutterTts.stop();
+      await _queueAudio(() async {
+        if (!isCurrent()) return;
 
-      final available = await _flutterTts.isLanguageAvailable(
-        language,
-      );
+        // ==================================
+        // HENTIKAN AUDIO SEBELUMNYA
+        // ==================================
 
-      if (!mounted || generation != _speechGeneration) {
-        return;
-      }
+        await _flutterTts.stop();
 
-      if (available != true) {
-        _showMessage(
-          'Bahasa pelafalan belum tersedia '
-          'di perangkat.',
+        if (!isCurrent()) return;
+
+        // ==================================
+        // PERIKSA KETERSEDIAAN BAHASA
+        // ==================================
+
+        final available = await _flutterTts.isLanguageAvailable(language);
+
+        if (!isCurrent()) return;
+
+        if (available != true) {
+          _showMessage(
+            language == 'id-ID'
+                ? 'Pelafalan Bahasa Indonesia '
+                      'belum tersedia di perangkat.'
+                : 'Pelafalan Bahasa Inggris '
+                      'belum tersedia di perangkat.',
+          );
+
+          return;
+        }
+
+        // ==================================
+        // ATUR BAHASA
+        // ==================================
+
+        await _flutterTts.setLanguage(language);
+
+        if (!isCurrent()) return;
+
+        // ==================================
+        // KECEPATAN SESUAI SETTINGS
+        // ==================================
+
+        await _flutterTts.setSpeechRate(
+          SettingsStore.notifier.value.ttsSpeechRate,
         );
 
-        return;
-      }
+        if (!isCurrent()) return;
 
-      await _flutterTts.setLanguage(
-        language,
-      );
+        // ==================================
+        // KONFIGURASI AUDIO
+        // ==================================
 
-      await _flutterTts.setSpeechRate(
-        SettingsStore.notifier.value.ttsSpeechRate,
-      );
+        await _flutterTts.setPitch(1.0);
 
-      await _flutterTts.setPitch(1.0);
+        if (!isCurrent()) return;
 
-      await _flutterTts.setVolume(1.0);
+        await _flutterTts.setVolume(1.0);
 
-      await _flutterTts.awaitSpeakCompletion(
-        true,
-      );
+        if (!isCurrent()) return;
 
-      if (!mounted || generation != _speechGeneration) {
-        return;
-      }
+        await _flutterTts.awaitSpeakCompletion(true);
 
-      await _flutterTts.speak(text);
-    } catch (_) {
-      if (mounted && generation == _speechGeneration) {
-        _showMessage(
-          'Pelafalan tidak dapat diputar.',
-        );
+        if (!isCurrent()) return;
+
+        // ==================================
+        // PUTAR AUDIO
+        //
+        // Future pemutaran tidak ditunggu
+        // di dalam antrean konfigurasi.
+        // ==================================
+
+        final playback = _flutterTts.speak(text);
+
+        playbackStarted = true;
+
+        unawaited(_waitForSpeech(playback: playback, generation: generation));
+      });
+    } catch (error) {
+      debugPrint('Gagal menyiapkan pelafalan: $error');
+
+      if (isCurrent()) {
+        _showMessage('Pelafalan tidak dapat diputar.');
       }
     } finally {
-      if (mounted && generation == _speechGeneration) {
-        setState(() {
-          _speaking = false;
-        });
+      if (!playbackStarted) {
+        _finishSpeech(generation);
       }
     }
   }
@@ -610,16 +976,20 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // SIMPAN HASIL REVIEW
   //
   // Lagi:
-  // - Status review
-  // - Ulangi kartu yang sama
+  // - Status review.
+  // - Ulangi kartu yang sama.
   //
   // Sulit:
-  // - Status review
-  // - Lanjut kartu berikutnya
+  // - Status review.
+  // - Lanjut kartu berikutnya.
   //
   // Hafal:
-  // - Status mastered
-  // - Lanjut kartu berikutnya
+  // - Status mastered.
+  // - Lanjut kartu berikutnya.
+  //
+  // UPDATE UX:
+  // Tidak lagi memerlukan status flipped.
+  // Pengguna dapat langsung menilai kosakata.
   //
   // Progres harian dicatat LearningStore.
   // ==========================================
@@ -630,11 +1000,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   }) async {
     final word = _currentWord;
 
-    if (word == null ||
-        _saving ||
-        !_flipped ||
-        _loadFailed ||
-        _data?.dailyGoal == null) {
+    if (!_canInteract || word == null || _data?.dailyGoal == null) {
       return;
     }
 
@@ -656,46 +1022,64 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     _reloadTimer?.cancel();
 
+    // Batalkan hasil reload sebelumnya.
+
     _loadGeneration++;
+
+    bool saved = false;
 
     try {
       await _stopSpeaking();
 
-      await LearningStore.reviewWord(
-        wordId: word.id,
-        level: level,
-      );
+      if (!mounted) return;
+
+      // ====================================
+      // SIMPAN HASIL REVIEW AKTUAL
+      // ====================================
+
+      await LearningStore.reviewWord(wordId: word.id, level: level);
+
+      saved = true;
 
       if (!mounted) return;
 
-      final refreshed = await _reload();
+      // Perubahan yang sudah terjadi sebelum
+      // load akan tercakup dalam snapshot ini.
+
+      _reloadPending = false;
+
+      final refreshed = await _reload(autoSpeech: false);
 
       if (!mounted || !refreshed) {
         return;
       }
+
+      // ====================================
+      // TENTUKAN KARTU SELANJUTNYA
+      // ====================================
 
       setState(() {
         final words = _filteredWords;
 
         if (words.isEmpty) {
           _currentIndex = 0;
-          _flipped = false;
-
           return;
         }
 
         int nextIndex = -1;
 
+        // Lagi = ulangi kartu yang sama
+        // jika masih sesuai filter aktif.
+
         if (repeatImmediately) {
-          nextIndex = words.indexWhere(
-            (item) => item.id == word.id,
-          );
+          nextIndex = words.indexWhere((item) => item.id == word.id);
         }
 
+        // Sulit dan Hafal = lanjut
+        // ke kosakata berikutnya.
+
         if (nextIndex < 0 && nextWordId != null) {
-          nextIndex = words.indexWhere(
-            (item) => item.id == nextWordId,
-          );
+          nextIndex = words.indexWhere((item) => item.id == nextWordId);
         }
 
         if (nextIndex < 0) {
@@ -703,17 +1087,17 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         }
 
         _currentIndex = nextIndex;
-
-        _flipped = false;
       });
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Gagal menyimpan hasil review: $error');
+
       _showMessage(
         'Gagal menyimpan hasil belajar. '
         'Silakan coba lagi.',
       );
 
       if (mounted) {
-        await _reload();
+        await _reload(autoSpeech: false);
       }
     } finally {
       if (mounted) {
@@ -721,55 +1105,168 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           _saving = false;
         });
 
-        _scheduleAutoSpeech();
+        // Muat perubahan yang masuk ketika
+        // penyimpanan atau reload berlangsung.
+
+        await _flushPendingReload();
+
+        if (mounted && saved) {
+          // Ketika Lagi dipilih, Auto Play
+          // boleh membaca ulang kata yang sama.
+
+          _lastAutoSpeechKey = null;
+
+          _scheduleAutoSpeech(force: repeatImmediately);
+        }
       }
     }
   }
 
   // ==========================================
   // NAVIGASI KEMBALI
+  //
+  // Kunci navigasi sebelum operasi async.
+  // Mencegah tombol Back ditekan berulang.
   // ==========================================
 
   Future<void> _goBack() async {
-    if (_saving) return;
+    if (!mounted || !_isPageActive || _interactionLocked) {
+      return;
+    }
 
-    await _stopSpeaking();
+    setState(() {
+      _navigationBusy = true;
+    });
 
-    if (!mounted) return;
+    try {
+      await _stopSpeaking();
 
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-    } else {
-      openTab(context, 2);
+      if (!mounted || !_isPageActive) {
+        return;
+      }
+
+      setState(() {
+        _allowExit = true;
+      });
+
+      await WidgetsBinding.instance.endOfFrame;
+
+      if (!mounted || !_isPageActive) {
+        return;
+      }
+
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      } else {
+        openTab(context, 2);
+      }
+    } catch (error) {
+      debugPrint('Gagal kembali dari review: $error');
+
+      _showMessage('Halaman belum dapat ditutup.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _navigationBusy = false;
+          _allowExit = false;
+        });
+
+        if (_isPageActive) {
+          await _flushPendingReload();
+        }
+      }
     }
   }
 
   // ==========================================
   // BUKA LIBRARY
+  //
+  // Status navigasi dikunci sebelum
+  // menghentikan audio.
+  //
+  // Mencegah halaman Library terbuka
+  // dua kali karena penekanan cepat.
   // ==========================================
 
   Future<void> _openDictionary() async {
-    if (_saving) return;
+    if (!_canInteract) return;
 
-    await _stopSpeaking();
+    setState(() {
+      _openingLibrary = true;
+    });
 
-    if (!mounted) return;
-
-    _openingLibrary = true;
+    _reloadTimer?.cancel();
 
     try {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => const S13Vocabulary(),
-        ),
-      );
+      await _stopSpeaking();
+
+      if (!mounted || !_isPageActive) {
+        return;
+      }
+
+      await Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const S13Vocabulary()));
+
+      if (!mounted) return;
+
+      _reloadPending = false;
+
+      await _reload(autoSpeech: false);
+    } catch (error) {
+      debugPrint('Gagal membuka Library: $error');
+
+      _showMessage('Library belum dapat dibuka.');
     } finally {
-      _openingLibrary = false;
-
       if (mounted) {
-        await _reload();
+        setState(() {
+          _openingLibrary = false;
+        });
 
-        _scheduleAutoSpeech();
+        await _flushPendingReload();
+
+        if (mounted) {
+          _scheduleAutoSpeech();
+        }
+      }
+    }
+  }
+
+  // ==========================================
+  // NAVIGASI TAB
+  //
+  // Hentikan audio sebelum pindah menu.
+  // ==========================================
+
+  Future<void> _navigateToTab(int index) async {
+    if (!mounted || !_isPageActive || _interactionLocked) {
+      return;
+    }
+
+    setState(() {
+      _navigationBusy = true;
+    });
+
+    try {
+      await _stopSpeaking();
+
+      if (!mounted || !_isPageActive) {
+        return;
+      }
+
+      openTab(context, index);
+    } catch (error) {
+      debugPrint('Gagal membuka menu: $error');
+
+      _showMessage('Menu belum dapat dibuka.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _navigationBusy = false;
+        });
+
+        if (_isPageActive) {
+          await _flushPendingReload();
+        }
       }
     }
   }
@@ -785,11 +1282,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           color: colors.surface,
           borderRadius: BorderRadius.circular(18),
           elevation: 2,
-          shadowColor: colors.muted.withValues(
-            alpha: 0.09,
-          ),
+          shadowColor: colors.muted.withValues(alpha: 0.09),
           child: InkWell(
-            onTap: _saving ? null : _goBack,
+            onTap: _interactionLocked ? null : _goBack,
             borderRadius: BorderRadius.circular(18),
             child: SizedBox(
               width: 49,
@@ -802,7 +1297,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             ),
           ),
         ),
+
         const SizedBox(width: 14),
+
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -818,13 +1315,12 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                   letterSpacing: -0.9,
                 ),
               ),
+
               const SizedBox(height: 4),
+
               Text(
                 'Flashcard dan review adaptif',
-                style: TextStyle(
-                  color: colors.muted,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: colors.muted, fontSize: 13),
               ),
             ],
           ),
@@ -842,7 +1338,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     final today = _data?.learnedToday ?? 0;
 
-    final progress = _data?.progress ?? 0.0;
+    final progress = (_data?.progress ?? 0.0).clamp(0.0, 1.0).toDouble();
 
     final completed = goal != null && today >= goal;
 
@@ -853,12 +1349,10 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             Expanded(
               child: Text(
                 'Target hari ini',
-                style: TextStyle(
-                  color: colors.muted,
-                  fontSize: 14,
-                ),
+                style: TextStyle(color: colors.muted, fontSize: 14),
               ),
             ),
+
             Text(
               goal == null ? 'Belum dipilih' : '$today / $goal kata',
               style: TextStyle(
@@ -869,49 +1363,51 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             ),
           ],
         ),
+
         const SizedBox(height: 10),
+
         ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: LinearProgressIndicator(
             value: progress,
             minHeight: 9,
             backgroundColor: colors.border,
+            semanticsLabel: 'Target belajar harian',
+            semanticsValue: goal == null
+                ? 'Belum dipilih'
+                : '$today dari $goal kata',
             valueColor: AlwaysStoppedAnimation<Color>(
               completed ? colors.success : colors.primary,
             ),
           ),
         ),
+
         if (goal == null) ...[
           const SizedBox(height: 10),
+
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: _pickerOpen ? null : _chooseGoal,
-              icon: const Icon(
-                Icons.flag_rounded,
-              ),
+              onPressed: _interactionLocked ? null : _chooseGoal,
+              icon: const Icon(Icons.flag_rounded),
               label: const Text(
                 'Pilih target belajar',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
-              style: TextButton.styleFrom(
-                foregroundColor: colors.primary,
-              ),
+              style: TextButton.styleFrom(foregroundColor: colors.primary),
             ),
           ),
         ],
+
         if (completed) ...[
           const SizedBox(height: 10),
+
           Row(
             children: [
-              Icon(
-                Icons.check_circle_rounded,
-                color: colors.success,
-                size: 18,
-              ),
+              Icon(Icons.check_circle_rounded, color: colors.success, size: 18),
+
               const SizedBox(width: 7),
+
               Expanded(
                 child: Text(
                   'Target belajar hari ini tercapai!',
@@ -943,17 +1439,15 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     return Semantics(
       button: true,
       selected: active,
+      enabled: !_interactionLocked,
       child: Material(
         color: active ? colors.brandPrimary : colors.surface,
         borderRadius: BorderRadius.circular(30),
         child: InkWell(
-          onTap: _saving ? null : () => _changeFilter(index),
+          onTap: _interactionLocked ? null : () => _changeFilter(index),
           borderRadius: BorderRadius.circular(30),
           child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 13,
-              vertical: 12,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(30),
               border: Border.all(
@@ -971,7 +1465,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                     fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                   ),
                 ),
+
                 const SizedBox(width: 7),
+
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -979,9 +1475,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                   ),
                   decoration: BoxDecoration(
                     color: active
-                        ? colors.white.withValues(
-                            alpha: 0.20,
-                          )
+                        ? colors.white.withValues(alpha: 0.20)
                         : colors.background,
                     borderRadius: BorderRadius.circular(20),
                   ),
@@ -1002,6 +1496,10 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     );
   }
 
+  // ==========================================
+  // FILTER KOSAKATA
+  // ==========================================
+
   Widget _buildFilters() {
     final data = _data;
 
@@ -1010,18 +1508,18 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       physics: const BouncingScrollPhysics(),
       child: Row(
         children: [
-          _filterButton(
-            index: 0,
-            label: 'Semua',
-            count: data?.savedCount ?? 0,
-          ),
+          _filterButton(index: 0, label: 'Semua', count: data?.savedCount ?? 0),
+
           const SizedBox(width: 9),
+
           _filterButton(
             index: 1,
             label: 'Perlu Review',
             count: data?.reviewCount ?? 0,
           ),
+
           const SizedBox(width: 9),
+
           _filterButton(
             index: 2,
             label: 'Dikuasai',
@@ -1036,26 +1534,31 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // EMPTY STATE
   //
   // Membedakan:
-  // - Belum ada kosakata
-  // - Filter kosong
-  // - Semua kata sudah dikuasai
+  // - Belum ada kosakata.
+  // - Filter kosong.
+  // - Belum ada kata yang dikuasai.
   // ==========================================
 
   Widget _buildEmptyCard() {
     final completelyEmpty = _data?.words.isEmpty ?? true;
 
     String title;
+
     String description;
+
     IconData icon;
 
     String? actionLabel;
+
     IconData? actionIcon;
+
     VoidCallback? onAction;
 
     if (completelyEmpty) {
       title = 'Belum ada kosakata';
 
-      description = 'Tambahkan kosakata yang ingin kamu '
+      description =
+          'Tambahkan kosakata yang ingin kamu '
           'pelajari untuk membuat flashcard '
           'pertamamu.';
 
@@ -1069,7 +1572,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     } else if (_selectedFilter == 1) {
       title = 'Belum ada kata untuk direview';
 
-      description = 'Kosakata yang perlu diulang akan '
+      description =
+          'Kosakata yang perlu diulang akan '
           'muncul di sini. Kamu bisa mempelajari '
           'koleksi kata lainnya.';
 
@@ -1083,7 +1587,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     } else if (_selectedFilter == 2) {
       title = 'Belum ada kata yang dikuasai';
 
-      description = 'Kata yang sudah kamu hafal akan '
+      description =
+          'Kata yang sudah kamu hafal akan '
           'muncul di sini setelah latihan.';
 
       icon = Icons.verified_outlined;
@@ -1096,7 +1601,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     } else {
       title = 'Belum ada kosakata';
 
-      description = 'Kosakata yang kamu simpan '
+      description =
+          'Kosakata yang kamu simpan '
           'akan muncul di sini.';
 
       icon = Icons.style_outlined;
@@ -1128,13 +1634,14 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   Widget _buildGoalRequiredCard() {
     return _buildStateCard(
       title: 'Tentukan target belajarmu',
-      description: 'Kosakata sudah tersedia. Pilih target '
+      description:
+          'Kosakata sudah tersedia. Pilih target '
           'harian untuk memulai latihan '
           'dan mencatat progres belajarmu.',
       icon: Icons.flag_rounded,
       actionLabel: 'Pilih target belajar',
       actionIcon: Icons.arrow_forward_rounded,
-      onAction: _pickerOpen ? null : _chooseGoal,
+      onAction: _interactionLocked ? null : _chooseGoal,
     );
   }
 
@@ -1145,7 +1652,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   Widget _buildErrorCard() {
     return _buildStateCard(
       title: 'Kosakata belum berhasil dimuat',
-      description: 'Terjadi kendala saat membaca '
+      description:
+          'Terjadi kendala saat membaca '
           'data belajar. Silakan coba kembali.',
       icon: Icons.sync_problem_rounded,
       actionLabel: 'Muat ulang',
@@ -1156,6 +1664,8 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   // ==========================================
   // REUSABLE STATE CARD
+  //
+  // Desain empty state tetap dipertahankan.
   // ==========================================
 
   Widget _buildStateCard({
@@ -1168,31 +1678,19 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   }) {
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(
-        minHeight: 345,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 24,
-        vertical: 35,
-      ),
+      constraints: const BoxConstraints(minHeight: 345),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 35),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            colors.infoBackground,
-            colors.surface,
-          ],
+          colors: [colors.infoBackground, colors.surface],
         ),
         borderRadius: BorderRadius.circular(30),
-        border: Border.all(
-          color: colors.border,
-        ),
+        border: Border.all(color: colors.border),
         boxShadow: [
           BoxShadow(
-            color: colors.muted.withValues(
-              alpha: 0.12,
-            ),
+            color: colors.muted.withValues(alpha: 0.12),
             blurRadius: 23,
             offset: const Offset(0, 12),
           ),
@@ -1208,13 +1706,11 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               color: colors.selected,
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              icon,
-              size: 39,
-              color: colors.primary,
-            ),
+            child: Icon(icon, size: 39, color: colors.primary),
           ),
+
           const SizedBox(height: 23),
+
           Text(
             title,
             textAlign: TextAlign.center,
@@ -1225,24 +1721,21 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               height: 1.3,
             ),
           ),
+
           const SizedBox(height: 10),
+
           Text(
             description,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colors.muted,
-              fontSize: 13,
-              height: 1.6,
-            ),
+            style: TextStyle(color: colors.muted, fontSize: 13, height: 1.6),
           ),
+
           if (actionLabel != null) ...[
             const SizedBox(height: 25),
+
             ElevatedButton.icon(
-              onPressed: onAction,
-              icon: Icon(
-                actionIcon ?? Icons.arrow_forward_rounded,
-                size: 20,
-              ),
+              onPressed: _interactionLocked ? null : onAction,
+              icon: Icon(actionIcon ?? Icons.arrow_forward_rounded, size: 20),
               label: Text(
                 actionLabel,
                 textAlign: TextAlign.center,
@@ -1323,12 +1816,11 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             fontWeight: FontWeight.w800,
           ),
         ),
+
         const Spacer(),
+
         Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 6,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: colors.selected,
             borderRadius: BorderRadius.circular(20),
@@ -1348,47 +1840,190 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   // ==========================================
   // SPEAKER BUTTON
+  //
+  // Speaker Inggris dan Indonesia
+  // memiliki status masing-masing.
+  //
+  // Speaker aktif menampilkan ikon Stop.
   // ==========================================
 
-  Widget _buildSpeakerButton(StudyWord word) {
+  Widget _buildSpeakerButton(StudyWord word, {required String language}) {
+    final isIndonesian = language == 'id-ID';
+
+    final active = _speaking && _speakingLanguage == language;
+
+    final text = isIndonesian ? word.meaning.trim() : word.word.trim();
+
+    final languageLabel = isIndonesian ? 'Bahasa Indonesia' : 'Bahasa Inggris';
+
     return IconButton.filledTonal(
-      tooltip: _speaking ? 'Hentikan pelafalan' : 'Dengarkan pelafalan',
-      onPressed: _saving ? null : () => _speakWord(word),
+      tooltip: active
+          ? 'Hentikan pelafalan $languageLabel'
+          : 'Dengarkan pelafalan $languageLabel',
+      onPressed: _interactionLocked || text.isEmpty
+          ? null
+          : () {
+              unawaited(_speakWord(word, language: language));
+            },
       style: IconButton.styleFrom(
-        backgroundColor: colors.selected,
-        foregroundColor: colors.primary,
+        backgroundColor: active ? colors.brandPrimary : colors.selected,
+        foregroundColor: active ? colors.white : colors.primary,
       ),
       icon: Icon(
-        _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
+        active ? Icons.stop_rounded : Icons.volume_up_rounded,
+        size: 23,
       ),
+    );
+  }
+
+  // ==========================================
+  // STATUS KOSAKATA
+  // ==========================================
+
+  Widget _buildWordStatus(StudyWord word) {
+    final statusColor = _statusColor(word.level);
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: statusColor.withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(25),
+        ),
+        child: Text(
+          _statusLabel(word.level),
+          style: TextStyle(
+            color: statusColor,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ==========================================
+  // BAGIAN KATA DAN TERJEMAHAN
+  //
+  // Inggris dan Indonesia langsung tampil.
+  //
+  // Tidak menggunakan:
+  // - _flipped.
+  // - Tombol Lihat Jawaban.
+  // - Tombol Balik Kartu.
+  // - Tombol Balik Kembali.
+  //
+  // Simbol IPA tidak ditampilkan di sini.
+  // Data pronunciation tidak dihapus
+  // dari StudyWord atau LearningStore.
+  // ==========================================
+
+  Widget _buildLanguageSection(StudyWord word, {required bool indonesian}) {
+    final language = indonesian ? 'id-ID' : 'en-US';
+
+    final languageLabel = indonesian ? 'BAHASA INDONESIA' : 'BAHASA INGGRIS';
+
+    final value = indonesian ? word.meaning.trim() : word.word.trim();
+
+    final displayText = value.isEmpty ? 'Belum tersedia' : value;
+
+    final textColor = value.isEmpty
+        ? colors.muted
+        : indonesian
+        ? colors.primary
+        : colors.ink;
+
+    return Column(
+      children: [
+        Text(
+          languageLabel,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: colors.muted,
+            fontSize: 11,
+            letterSpacing: 0.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+
+        const SizedBox(height: 10),
+
+        // ==================================
+        // KATA DAN SPEAKER
+        //
+        // Wrap mencegah overflow untuk
+        // frasa yang lebih panjang.
+        // ==================================
+        Wrap(
+          spacing: 7,
+          runSpacing: 4,
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              displayText,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: textColor,
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.7,
+                height: 1.2,
+              ),
+            ),
+
+            _buildSpeakerButton(word, language: language),
+          ],
+        ),
+
+        // ==================================
+        // JENIS KATA
+        //
+        // Hanya ditampilkan pada bagian
+        // Inggris dan jika data tersedia.
+        // ==================================
+        if (!indonesian && word.wordType.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: colors.selected,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              word.wordType,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.muted, fontSize: 12),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
   // ==========================================
   // FLASHCARD
   //
-  // Bagian depan:
-  // - Kata bahasa Inggris
-  // - Pelafalan jika tersedia
-  // - Jenis kata jika tersedia
+  // DESAIN:
+  // - Lapisan kartu belakang dipertahankan.
+  // - Gradient kartu dipertahankan.
+  // - Border radius dipertahankan.
+  // - Shadow dipertahankan.
   //
-  // Bagian belakang:
-  // - Arti Bahasa Indonesia
-  // - Kata bahasa Inggris
-  // - Contoh kalimat jika tersedia
-  //
-  // Jawaban tidak diperlihatkan sebelum
-  // pengguna membalik kartu.
+  // UX:
+  // - Kata Inggris langsung tampil.
+  // - Arti Indonesia langsung tampil.
+  // - Audio tersedia pada kedua bahasa.
+  // - Contoh kalimat langsung ditampilkan.
+  // - Tidak ada interaksi untuk membuka arti.
   // ==========================================
 
   Widget _buildFlashcard(StudyWord word) {
-    final status = word.level;
-
-    final statusLabel = _statusLabel(status);
-
-    final statusColor = _statusColor(status);
-
-    final mainText = _flipped ? word.meaning : word.word;
+    final hasExample =
+        word.exampleEnglish.trim().isNotEmpty ||
+        word.exampleIndonesia.trim().isNotEmpty;
 
     return Stack(
       children: [
@@ -1425,34 +2060,22 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         // ==================================
         // KARTU UTAMA
         // ==================================
-
         Padding(
-          padding: const EdgeInsets.only(
-            bottom: 25,
-          ),
+          padding: const EdgeInsets.only(bottom: 25),
           child: Container(
             width: double.infinity,
-            constraints: const BoxConstraints(
-              minHeight: 340,
-            ),
+            constraints: const BoxConstraints(minHeight: 340),
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [
-                  colors.infoBackground,
-                  colors.surface,
-                ],
+                colors: [colors.infoBackground, colors.surface],
               ),
               borderRadius: BorderRadius.circular(30),
-              border: Border.all(
-                color: colors.border,
-              ),
+              border: Border.all(color: colors.border),
               boxShadow: [
                 BoxShadow(
-                  color: colors.muted.withValues(
-                    alpha: 0.13,
-                  ),
+                  color: colors.muted.withValues(alpha: 0.13),
                   blurRadius: 22,
                   offset: const Offset(0, 10),
                 ),
@@ -1461,72 +2084,27 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             child: Padding(
               padding: const EdgeInsets.all(21),
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   // ==========================
-                  // STATUS + AUDIO
+                  // STATUS KOSAKATA
                   // ==========================
 
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          ),
-                          decoration: BoxDecoration(
-                            color: statusColor.withValues(
-                              alpha: 0.13,
-                            ),
-                            borderRadius: BorderRadius.circular(25),
-                          ),
-                          child: Text(
-                            statusLabel,
-                            style: TextStyle(
-                              color: statusColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      _buildSpeakerButton(word),
-                    ],
-                  ),
+                  _buildWordStatus(word),
 
-                  const SizedBox(height: 30),
+                  const SizedBox(height: 22),
 
                   // ==========================
-                  // LANGUAGE LABEL
+                  // ANIMASI PERGANTIAN KATA
+                  //
+                  // Tidak menggunakan
+                  // animasi balik kartu.
                   // ==========================
-
-                  Text(
-                    _flipped ? 'BAHASA INDONESIA' : 'BAHASA INGGRIS',
-                    style: TextStyle(
-                      color: colors.muted,
-                      fontSize: 11,
-                      letterSpacing: 0.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // ==========================
-                  // KATA UTAMA
-                  // ==========================
-
                   AnimatedSwitcher(
-                    duration: const Duration(
-                      milliseconds: 240,
-                    ),
+                    duration: const Duration(milliseconds: 240),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (
-                      child,
-                      animation,
-                    ) {
+                    transitionBuilder: (child, animation) {
                       return FadeTransition(
                         opacity: animation,
                         child: ScaleTransition(
@@ -1538,117 +2116,54 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                         ),
                       );
                     },
-                    child: Text(
-                      mainText,
-                      key: ValueKey(
-                        '${word.id}-$_flipped',
-                      ),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: _flipped ? colors.primary : colors.ink,
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.7,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
+                    layoutBuilder: (currentChild, previousChildren) {
+                      return currentChild ?? const SizedBox.shrink();
+                    },
+                    child: Column(
+                      key: ValueKey(_wordKey(word)),
+                      children: [
+                        // ===================
+                        // BAHASA INGGRIS
+                        // ===================
 
-                  // ==========================
-                  // PRONUNCIATION
-                  // HANYA DATA ASLI
-                  // ==========================
+                        _buildLanguageSection(word, indonesian: false),
 
-                  if (!_flipped && word.pronunciation.trim().isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      word.pronunciation,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: colors.muted,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ],
+                        const SizedBox(height: 18),
 
-                  // ==========================
-                  // WORD TYPE
-                  // ==========================
-
-                  if (word.wordType.trim().isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.selected,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        word.wordType,
-                        style: TextStyle(
-                          color: colors.muted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 24),
-
-                  // ==========================
-                  // BALIK KARTU
-                  // ==========================
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Divider(
+                        Divider(
                           color: colors.border,
                           thickness: 1.5,
+                          height: 1.5,
                         ),
-                      ),
-                      IconButton(
-                        tooltip: 'Balik kartu',
-                        onPressed: _saving ? null : _flipCard,
-                        icon: Icon(
-                          Icons.swap_horiz_rounded,
-                          color: colors.primary,
-                          size: 28,
-                        ),
-                      ),
-                      Expanded(
-                        child: Divider(
-                          color: colors.border,
-                          thickness: 1.5,
-                        ),
-                      ),
-                    ],
-                  ),
 
-                  const SizedBox(height: 15),
+                        const SizedBox(height: 18),
 
-                  // ==========================
-                  // JAWABAN
-                  // ==========================
+                        // ===================
+                        // BAHASA INDONESIA
+                        // ===================
+                        _buildLanguageSection(word, indonesian: true),
 
-                  AnimatedSwitcher(
-                    duration: const Duration(
-                      milliseconds: 220,
+                        // ===================
+                        // CONTOH KALIMAT
+                        //
+                        // Hanya tampil apabila
+                        // tersedia pada data.
+                        // ===================
+                        if (hasExample) ...[
+                          const SizedBox(height: 22),
+
+                          _buildExampleCard(word),
+                        ],
+                      ],
                     ),
-                    child: _flipped
-                        ? _buildRevealedAnswer(word)
-                        : _buildHiddenAnswer(),
                   ),
 
                   // ==========================
                   // NAVIGASI FLASHCARD
                   // ==========================
-
                   if (_filteredWords.length > 1) ...[
                     const SizedBox(height: 20),
+
                     _buildCardNavigation(),
                   ],
                 ],
@@ -1661,127 +2176,12 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   }
 
   // ==========================================
-  // JAWABAN TERSEMBUNYI
-  // ==========================================
-
-  Widget _buildHiddenAnswer() {
-    return Column(
-      key: const ValueKey('hiddenAnswer'),
-      children: [
-        Text(
-          'Apa arti kata ini?',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: colors.ink,
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Coba ingat jawabannya terlebih dahulu.',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: colors.muted,
-            fontSize: 12,
-            height: 1.5,
-          ),
-        ),
-        const SizedBox(height: 20),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: _saving ? null : _flipCard,
-            icon: const Icon(
-              Icons.visibility_outlined,
-              size: 20,
-            ),
-            label: const Text(
-              'Lihat jawaban',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            style: ElevatedButton.styleFrom(
-              elevation: 0,
-              backgroundColor: colors.brandPrimary,
-              foregroundColor: colors.white,
-              padding: const EdgeInsets.symmetric(
-                vertical: 15,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ==========================================
-  // JAWABAN DITAMPILKAN
-  // ==========================================
-
-  Widget _buildRevealedAnswer(StudyWord word) {
-    return Column(
-      key: ValueKey(
-        'revealedAnswer-${word.id}',
-      ),
-      children: [
-        Text(
-          'BAHASA INGGRIS',
-          style: TextStyle(
-            color: colors.muted,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.5,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          word.word,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: colors.ink,
-            fontSize: 25,
-            fontWeight: FontWeight.w800,
-            height: 1.25,
-          ),
-        ),
-        if (word.exampleEnglish.trim().isNotEmpty ||
-            word.exampleIndonesia.trim().isNotEmpty) ...[
-          const SizedBox(height: 23),
-          _buildExampleCard(word),
-        ],
-        const SizedBox(height: 14),
-        TextButton.icon(
-          onPressed: _saving ? null : _flipCard,
-          icon: const Icon(
-            Icons.swap_horiz_rounded,
-            size: 18,
-          ),
-          label: const Text(
-            'Balik kembali',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          style: TextButton.styleFrom(
-            foregroundColor: colors.primary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ==========================================
   // CONTOH KALIMAT
   //
-  // Hanya tampil apabila tersedia
-  // pada data StudyWord.
+  // Hanya menggunakan data asli StudyWord.
+  //
+  // Tidak membuat contoh kalimat dummy.
+  // Tidak membuat terjemahan buatan.
   // ==========================================
 
   Widget _buildExampleCard(StudyWord word) {
@@ -1797,12 +2197,10 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         children: [
           Row(
             children: [
-              Icon(
-                Icons.format_quote_rounded,
-                color: colors.primary,
-                size: 20,
-              ),
+              Icon(Icons.format_quote_rounded, color: colors.primary, size: 20),
+
               const SizedBox(width: 7),
+
               Expanded(
                 child: Text(
                   'CONTOH KALIMAT',
@@ -1816,26 +2214,22 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               ),
             ],
           ),
+
           const SizedBox(height: 10),
+
           if (word.exampleEnglish.trim().isNotEmpty)
             Text(
               word.exampleEnglish,
-              style: TextStyle(
-                color: colors.ink,
-                fontSize: 14,
-                height: 1.45,
-              ),
+              style: TextStyle(color: colors.ink, fontSize: 14, height: 1.45),
             ),
+
           if (word.exampleIndonesia.trim().isNotEmpty) ...[
             if (word.exampleEnglish.trim().isNotEmpty)
               const SizedBox(height: 6),
+
             Text(
               word.exampleIndonesia,
-              style: TextStyle(
-                color: colors.muted,
-                fontSize: 13,
-                height: 1.45,
-              ),
+              style: TextStyle(color: colors.muted, fontSize: 13, height: 1.45),
             ),
           ],
         ],
@@ -1845,6 +2239,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   // ==========================================
   // NAVIGASI KARTU
+  //
+  // Desain tombol Sebelumnya dan Berikutnya
+  // tetap dipertahankan.
   // ==========================================
 
   Widget _buildCardNavigation() {
@@ -1852,46 +2249,32 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       children: [
         Expanded(
           child: OutlinedButton.icon(
-            onPressed: _saving ? null : _previousCard,
-            icon: const Icon(
-              Icons.chevron_left_rounded,
-              size: 20,
-            ),
+            onPressed: _interactionLocked ? null : _previousCard,
+            icon: const Icon(Icons.chevron_left_rounded, size: 20),
             label: const Text(
               'Sebelumnya',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
             ),
             style: OutlinedButton.styleFrom(
               foregroundColor: colors.primary,
-              side: BorderSide(
-                color: colors.border,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 5,
-                vertical: 12,
-              ),
+              side: BorderSide(color: colors.border),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
               ),
             ),
           ),
         ),
+
         const SizedBox(width: 9),
+
         Expanded(
           child: OutlinedButton(
-            onPressed: _saving ? null : _nextCard,
+            onPressed: _interactionLocked ? null : _nextCard,
             style: OutlinedButton.styleFrom(
               foregroundColor: colors.primary,
-              side: BorderSide(
-                color: colors.border,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 5,
-                vertical: 12,
-              ),
+              side: BorderSide(color: colors.border),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
               ),
@@ -1902,17 +2285,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                 Flexible(
                   child: Text(
                     'Berikutnya',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                   ),
                 ),
+
                 SizedBox(width: 4),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 20,
-                ),
+
+                Icon(Icons.chevron_right_rounded, size: 20),
               ],
             ),
           ),
@@ -1923,6 +2302,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   // ==========================================
   // TOMBOL REVIEW
+  //
+  // Tidak lagi membutuhkan _flipped.
+  //
+  // Pengguna dapat langsung memilih:
+  // - Lagi.
+  // - Sulit.
+  // - Hafal.
   // ==========================================
 
   Widget _answerButton({
@@ -1933,7 +2319,12 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
     required WordLevel result,
     bool repeatImmediately = false,
   }) {
-    final enabled = !_saving && _flipped && !_loadFailed;
+    final enabled =
+        !_interactionLocked &&
+        !_loading &&
+        !_loadFailed &&
+        _currentWord != null &&
+        _data?.dailyGoal != null;
 
     return Expanded(
       child: Semantics(
@@ -1945,29 +2336,19 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           child: InkWell(
             onTap: enabled
                 ? () {
-                    _reviewWord(
-                      result,
-                      repeatImmediately: repeatImmediately,
+                    unawaited(
+                      _reviewWord(result, repeatImmediately: repeatImmediately),
                     );
                   }
                 : null,
             borderRadius: BorderRadius.circular(23),
             child: Container(
-              constraints: const BoxConstraints(
-                minHeight: 81,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 5,
-                vertical: 14,
-              ),
+              constraints: const BoxConstraints(minHeight: 81),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 14),
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(23),
-                border: Border.all(
-                  color: textColor.withValues(
-                    alpha: 0.23,
-                  ),
-                ),
+                border: Border.all(color: textColor.withValues(alpha: 0.23)),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1982,7 +2363,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
                       fontWeight: FontWeight.w800,
                     ),
                   ),
+
                   const SizedBox(height: 5),
+
                   Text(
                     subtitle,
                     textAlign: TextAlign.center,
@@ -2004,45 +2387,16 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // ==========================================
   // REVIEW ACTIONS
   //
-  // Tombol penilaian baru muncul
-  // setelah jawaban diperlihatkan.
+  // Tombol penilaian langsung ditampilkan.
+  //
+  // Tidak ada lagi informasi:
+  // "Lihat jawaban terlebih dahulu."
+  //
+  // Penilaian berdasarkan evaluasi mandiri
+  // pengguna, bukan jawaban Smart Quiz.
   // ==========================================
 
   Widget _buildReviewActions() {
-    if (!_flipped) {
-      return Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 15,
-        ),
-        decoration: BoxDecoration(
-          color: colors.selected,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.lightbulb_outline_rounded,
-              color: colors.primary,
-              size: 24,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'Lihat jawaban terlebih dahulu '
-                'untuk menilai penguasaan kata.',
-                style: TextStyle(
-                  color: colors.primary,
-                  fontSize: 12,
-                  height: 1.45,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return Column(
       children: [
         Text(
@@ -2054,7 +2408,9 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
             fontWeight: FontWeight.w600,
           ),
         ),
+
         const SizedBox(height: 13),
+
         if (_saving)
           SizedBox(
             height: 81,
@@ -2086,7 +2442,6 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               // ==============================
               // SULIT - PERLU REVIEW
               // ==============================
-
               _answerButton(
                 title: 'Sulit',
                 subtitle: 'Perlu review',
@@ -2100,13 +2455,13 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               // ==============================
               // HAFAL - DIKUASAI
               // ==============================
-
               _answerButton(
                 title: 'Hafal',
                 subtitle: 'Dikuasai',
                 fill: colors.success,
-                textColor:
-                    context.isDarkMode ? colors.background : colors.white,
+                textColor: context.isDarkMode
+                    ? colors.background
+                    : colors.white,
                 result: WordLevel.mastered,
               ),
             ],
@@ -2119,6 +2474,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
   // NAVIGASI BAWAH CADANGAN
   //
   // Desain navigasi asli dipertahankan.
+  // Audio dihentikan sebelum pindah tab.
   // ==========================================
 
   Widget _buildBottomNavigation() {
@@ -2130,84 +2486,60 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
       Icons.settings_outlined,
     ];
 
-    const labels = [
-      'Translate',
-      'Scan',
-      'Learn',
-      'Library',
-      'Settings',
-    ];
+    const labels = ['Translate', 'Scan', 'Learn', 'Library', 'Settings'];
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(
-        8,
-        9,
-        8,
-        8,
-      ),
+      padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border(
-          top: BorderSide(
-            color: colors.border,
-          ),
-        ),
+        border: Border(top: BorderSide(color: colors.border)),
       ),
       child: Row(
-        children: List.generate(
-          5,
-          (index) {
-            final active = index == 2;
+        children: List.generate(5, (index) {
+          final active = index == 2;
 
-            return Expanded(
-              child: InkWell(
-                onTap: _saving
-                    ? null
-                    : () async {
-                        await _stopSpeaking();
+          return Expanded(
+            child: InkWell(
+              onTap: _interactionLocked
+                  ? null
+                  : () {
+                      unawaited(_navigateToTab(index));
+                    },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 51,
+                    height: 35,
+                    decoration: BoxDecoration(
+                      color: active ? colors.selected : colors.transparent,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Icon(
+                      icons[index],
+                      color: active ? colors.primary : colors.muted,
+                      size: 23,
+                    ),
+                  ),
 
-                        if (!mounted) return;
+                  const SizedBox(height: 5),
 
-                        openTab(
-                          context,
-                          index,
-                        );
-                      },
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 51,
-                      height: 35,
-                      decoration: BoxDecoration(
-                        color: active ? colors.selected : colors.transparent,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Icon(
-                        icons[index],
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      labels[index],
+                      style: TextStyle(
                         color: active ? colors.primary : colors.muted,
-                        size: 23,
+                        fontSize: 11,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(height: 5),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        labels[index],
-                        style: TextStyle(
-                          color: active ? colors.primary : colors.muted,
-                          fontSize: 11,
-                          fontWeight:
-                              active ? FontWeight.w800 : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            );
-          },
-        ),
+            ),
+          );
+        }),
       ),
     );
   }
@@ -2223,12 +2555,7 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
-        20,
-        18,
-        20,
-        30,
-      ),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 30),
       children: [
         // ==================================
         // HEADER
@@ -2241,7 +2568,6 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
         // ==================================
         // GAGAL MEMUAT DATA
         // ==================================
-
         if (_loadFailed || _data == null)
           _buildErrorCard()
         else ...[
@@ -2256,7 +2582,6 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           // ================================
           // FILTER
           // ================================
-
           _buildFilters(),
 
           const SizedBox(height: 24),
@@ -2264,26 +2589,30 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
           // ================================
           // KONDISI KOSONG
           // ================================
-
           if (currentWord == null)
             _buildEmptyCard()
-
           // ================================
           // TARGET BELUM DIPILIH
           // ================================
-
           else if (goal == null)
             _buildGoalRequiredCard()
-
           // ================================
-          // FLASHCARD ASLI
+          // FLASHCARD
+          //
+          // Inggris dan Indonesia langsung
+          // ditampilkan dalam satu kartu.
           // ================================
-
           else ...[
             _buildCardCounter(),
+
             const SizedBox(height: 14),
+
             _buildFlashcard(currentWord),
+
             const SizedBox(height: 22),
+
+            // Tombol penilaian langsung
+            // tersedia tanpa membuka arti.
             _buildReviewActions(),
           ],
         ],
@@ -2293,16 +2622,32 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
 
   // ==========================================
   // HALAMAN UTAMA
+  //
+  // Tombol Back perangkat ditangani agar
+  // audio dihentikan sebelum route ditutup.
+  //
+  // Pengguna tidak dapat keluar saat
+  // penyimpanan review berlangsung.
   // ==========================================
 
   @override
   Widget build(BuildContext context) {
     final embedded = MainTabShell.isEmbedded(context);
 
-    return PopScope(
-      canPop: !_saving,
+    return PopScope<void>(
+      canPop: _allowExit,
+
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || _allowExit || _interactionLocked) {
+          return;
+        }
+
+        unawaited(_goBack());
+      },
+
       child: Scaffold(
         backgroundColor: colors.background,
+
         body: SafeArea(
           child: Column(
             children: [
@@ -2320,7 +2665,6 @@ class _S12VocabularyReviewState extends State<S12VocabularyReview>
               // ==================================
               // PENCEGAHAN NAVIGASI GANDA
               // ==================================
-
               if (!embedded) _buildBottomNavigation(),
             ],
           ),
