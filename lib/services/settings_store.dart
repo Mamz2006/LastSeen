@@ -14,12 +14,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 // - Bahasa Aplikasi (Indonesia / English)
 // - Pengingat Belajar (Aktif, Jam, Hari)
 // - Preferensi TTS & Pemindaian
+// - Mode Terjemahan (Online / Offline / Otomatis)
+// - Alamat URL Server API
 // ==============================================
 
-enum AppThemePreference {
-  light,
-  dark,
-}
+enum AppThemePreference { light, dark }
+
+// ==============================================
+// MODE TERJEMAHAN
+//
+// Preferensi untuk kebutuhan frontend.
+// Belum menjalankan model atau koneksi server.
+// ==============================================
+
+enum TranslationMode { online, offline, automatic }
 
 // ==============================================
 // OFFLINE LANGUAGE PACK
@@ -45,9 +53,7 @@ class OfflineLanguagePack {
   String displayName(String appLanguage) =>
       appLanguage == 'en' ? nameEn : nameId;
 
-  OfflineLanguagePack copyWith({
-    bool? downloaded,
-  }) {
+  OfflineLanguagePack copyWith({bool? downloaded}) {
     return OfflineLanguagePack(
       code: code,
       nameId: nameId,
@@ -79,6 +85,17 @@ class AppSettings {
   final AppThemePreference themePreference;
   final String appLanguage; // 'id' atau 'en'
   final bool defaultEnglishToIndonesian;
+
+  // ==========================================
+  // MODE TERJEMAHAN & SERVER API
+  //
+  // Hanya menyimpan preferensi pengguna.
+  // Tidak melakukan permintaan jaringan.
+  // Tidak menjalankan model penerjemah.
+  // ==========================================
+
+  final TranslationMode translationMode;
+  final String serverApiUrl;
 
   // ==========================================
   // SUARA & SCAN
@@ -118,6 +135,15 @@ class AppSettings {
     this.themePreference = AppThemePreference.light,
     this.appLanguage = 'id',
     this.defaultEnglishToIndonesian = true,
+
+    // Mode awal untuk preferensi penerjemahan.
+    // Tidak berarti model sudah tersedia.
+    this.translationMode = TranslationMode.automatic,
+
+    // URL kosong sampai alamat server tersedia.
+    // Tidak menggunakan alamat server dummy.
+    this.serverApiUrl = '',
+
     this.ttsSpeechRate = 0.45,
     this.autoPlayAudio = false,
     this.autoSaveScanHistory = true,
@@ -183,6 +209,87 @@ class AppSettings {
       : 'Indonesia → English';
 
   // ==========================================
+  // LABEL MODE TERJEMAHAN
+  //
+  // Mendukung Bahasa Indonesia dan English.
+  // Digunakan pada halaman Settings dan
+  // halaman penerjemahan nantinya.
+  // ==========================================
+
+  String get translationModeLabel {
+    switch (translationMode) {
+      case TranslationMode.online:
+        return 'Online';
+
+      case TranslationMode.offline:
+        return 'Offline';
+
+      case TranslationMode.automatic:
+        return appLanguage == 'en' ? 'Automatic' : 'Otomatis';
+    }
+  }
+
+  // ==========================================
+  // HELPER MODE TERJEMAHAN
+  // ==========================================
+
+  bool get isOnlineMode => translationMode == TranslationMode.online;
+
+  bool get isOfflineMode => translationMode == TranslationMode.offline;
+
+  bool get isAutomaticMode => translationMode == TranslationMode.automatic;
+
+  // ==========================================
+  // VALIDASI FORMAT URL SERVER
+  //
+  // URL kosong diperbolehkan karena server
+  // belum diintegrasikan.
+  //
+  // URL yang diisi harus menggunakan HTTPS
+  // sesuai kebutuhan komunikasi server SRS.
+  //
+  // Validasi ini hanya memeriksa format.
+  // Tidak memeriksa apakah server aktif.
+  // ==========================================
+
+  static bool isValidServerApiUrl(String value) {
+    final text = value.trim();
+
+    if (text.isEmpty) {
+      return true;
+    }
+
+    if (RegExp(r'\s').hasMatch(text)) {
+      return false;
+    }
+
+    final uri = Uri.tryParse(text);
+
+    if (uri == null) {
+      return false;
+    }
+
+    return uri.scheme.toLowerCase() == 'https' &&
+        uri.hasAuthority &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        !uri.hasQuery &&
+        !uri.hasFragment;
+  }
+
+  // ==========================================
+  // STATUS KONFIGURASI SERVER
+  //
+  // True hanya berarti URL telah diisi dengan
+  // format yang valid.
+  //
+  // Bukan status koneksi atau health check.
+  // ==========================================
+
+  bool get hasServerApiUrl =>
+      serverApiUrl.trim().isNotEmpty && isValidServerApiUrl(serverApiUrl);
+
+  // ==========================================
   // LABEL KECEPATAN PELAFALAN
   // ==========================================
 
@@ -219,11 +326,8 @@ class AppSettings {
 
     return catalog
         .map(
-          (pack) => pack.copyWith(
-            downloaded: downloadedSet.contains(
-              pack.code,
-            ),
-          ),
+          (pack) =>
+              pack.copyWith(downloaded: downloadedSet.contains(pack.code)),
         )
         .toList(growable: false);
   }
@@ -239,11 +343,9 @@ class AppSettings {
   // TOTAL UKURAN PAKET
   // ==========================================
 
-  int get downloadedPackSizeMb =>
-      offlinePacks.where((pack) => pack.downloaded).fold<int>(
-            0,
-            (sum, pack) => sum + pack.sizeMb,
-          );
+  int get downloadedPackSizeMb => offlinePacks
+      .where((pack) => pack.downloaded)
+      .fold<int>(0, (sum, pack) => sum + pack.sizeMb);
 
   // ==========================================
   // COPY SETTINGS
@@ -259,6 +361,8 @@ class AppSettings {
     AppThemePreference? themePreference,
     String? appLanguage,
     bool? defaultEnglishToIndonesian,
+    TranslationMode? translationMode,
+    String? serverApiUrl,
     double? ttsSpeechRate,
     bool? autoPlayAudio,
     bool? autoSaveScanHistory,
@@ -270,6 +374,12 @@ class AppSettings {
     List<String>? downloadedLanguageCodes,
     bool? downloadOverWifiOnly,
   }) {
+    final nextServerApiUrl = (serverApiUrl ?? this.serverApiUrl).trim();
+
+    if (!isValidServerApiUrl(nextServerApiUrl)) {
+      throw ArgumentError('Alamat URL server API tidak valid.');
+    }
+
     return AppSettings(
       userName: userName ?? this.userName,
       userHandle: userHandle ?? this.userHandle,
@@ -278,6 +388,8 @@ class AppSettings {
       appLanguage: appLanguage ?? this.appLanguage,
       defaultEnglishToIndonesian:
           defaultEnglishToIndonesian ?? this.defaultEnglishToIndonesian,
+      translationMode: translationMode ?? this.translationMode,
+      serverApiUrl: nextServerApiUrl,
       ttsSpeechRate: ttsSpeechRate ?? this.ttsSpeechRate,
       autoPlayAudio: autoPlayAudio ?? this.autoPlayAudio,
       autoSaveScanHistory: autoSaveScanHistory ?? this.autoSaveScanHistory,
@@ -304,6 +416,8 @@ class AppSettings {
       'themePreference': themePreference.name,
       'appLanguage': appLanguage,
       'defaultEnglishToIndonesian': defaultEnglishToIndonesian,
+      'translationMode': translationMode.name,
+      'serverApiUrl': serverApiUrl,
       'ttsSpeechRate': ttsSpeechRate,
       'autoPlayAudio': autoPlayAudio,
       'autoSaveScanHistory': autoSaveScanHistory,
@@ -321,9 +435,7 @@ class AppSettings {
   // CONVERT JSON TO SETTINGS
   // ==========================================
 
-  factory AppSettings.fromJson(
-    Map<String, dynamic> json,
-  ) {
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
     // ========================================
     // KECEPATAN PELAFALAN
     // ========================================
@@ -352,6 +464,37 @@ class AppSettings {
     final appLang = (rawLang == 'en' || rawLang == 'id') ? rawLang! : 'id';
 
     // ========================================
+    // MODE TERJEMAHAN
+    //
+    // Pengaturan versi lama belum memiliki
+    // field translationMode.
+    //
+    // Gunakan Otomatis sebagai nilai awal
+    // tanpa menghapus preferensi lainnya.
+    // ========================================
+
+    final rawMode = json['translationMode']?.toString();
+
+    final mode = TranslationMode.values.firstWhere(
+      (item) => item.name == rawMode,
+      orElse: () => TranslationMode.automatic,
+    );
+
+    // ========================================
+    // URL SERVER API
+    //
+    // Jika belum tersedia pada data lama,
+    // gunakan string kosong.
+    //
+    // Jangan menganggap server terhubung
+    // hanya karena URL telah tersimpan.
+    // ========================================
+
+    final rawServerUrl = json['serverApiUrl']?.toString().trim() ?? '';
+
+    final serverUrl = isValidServerApiUrl(rawServerUrl) ? rawServerUrl : '';
+
+    // ========================================
     // HARI PENGINGAT BELAJAR
     //
     // Menggunakan list yang dapat diubah
@@ -362,11 +505,11 @@ class AppSettings {
 
     final days = rawDays is List
         ? rawDays
-            .whereType<num>()
-            .map((e) => e.toInt())
-            .where((d) => d >= 1 && d <= 7)
-            .toSet()
-            .toList()
+              .whereType<num>()
+              .map((e) => e.toInt())
+              .where((d) => d >= 1 && d <= 7)
+              .toSet()
+              .toList()
         : <int>[1, 2, 3, 4, 5, 6, 7];
 
     days.sort();
@@ -412,6 +555,8 @@ class AppSettings {
       appLanguage: appLang,
       defaultEnglishToIndonesian:
           json['defaultEnglishToIndonesian'] as bool? ?? true,
+      translationMode: mode,
+      serverApiUrl: serverUrl,
       ttsSpeechRate: parsedRate.clamp(0.30, 0.70).toDouble(),
       autoPlayAudio: json['autoPlayAudio'] as bool? ?? false,
       autoSaveScanHistory: json['autoSaveScanHistory'] as bool? ?? true,
@@ -464,9 +609,7 @@ class SettingsStore {
 
   static Future<void> _operationQueue = Future<void>.value();
 
-  static Future<T> _runExclusive<T>(
-    Future<T> Function() operation,
-  ) {
+  static Future<T> _runExclusive<T>(Future<T> Function() operation) {
     final completer = Completer<T>();
 
     _operationQueue = _operationQueue.then((_) async {
@@ -475,10 +618,7 @@ class SettingsStore {
 
         completer.complete(result);
       } catch (error, stackTrace) {
-        completer.completeError(
-          error,
-          stackTrace,
-        );
+        completer.completeError(error, stackTrace);
       }
     });
 
@@ -509,14 +649,10 @@ class SettingsStore {
       final decoded = jsonDecode(raw);
 
       if (decoded is! Map) {
-        throw const FormatException(
-          'Format pengaturan tidak valid.',
-        );
+        throw const FormatException('Format pengaturan tidak valid.');
       }
 
-      final settings = AppSettings.fromJson(
-        Map<String, dynamic>.from(decoded),
-      );
+      final settings = AppSettings.fromJson(Map<String, dynamic>.from(decoded));
 
       notifier.value = settings;
 
@@ -528,22 +664,20 @@ class SettingsStore {
   // SAVE SETTINGS
   // ==========================================
 
-  static Future<AppSettings> save(
-    AppSettings settings,
-  ) {
+  static Future<AppSettings> save(AppSettings settings) {
     return _runExclusive<AppSettings>(() async {
-      final encoded = jsonEncode(
-        settings.toJson(),
-      );
+      // Memastikan URL valid sebelum
+      // pengaturan ditulis ke penyimpanan.
 
-      await _prefs.setString(
-        _settingsKey,
-        encoded,
-      );
+      final validated = settings.copyWith();
 
-      notifier.value = settings;
+      final encoded = jsonEncode(validated.toJson());
 
-      return settings;
+      await _prefs.setString(_settingsKey, encoded);
+
+      notifier.value = validated;
+
+      return validated;
     });
   }
 
@@ -573,26 +707,20 @@ class SettingsStore {
         final decoded = jsonDecode(raw);
 
         if (decoded is! Map) {
-          throw const FormatException(
-            'Format pengaturan tidak valid.',
-          );
+          throw const FormatException('Format pengaturan tidak valid.');
         }
 
-        current = AppSettings.fromJson(
-          Map<String, dynamic>.from(decoded),
-        );
+        current = AppSettings.fromJson(Map<String, dynamic>.from(decoded));
       }
 
       // Menerapkan perubahan yang diminta.
+      // Validasi dilakukan sebelum disimpan.
 
-      final updated = transform(current);
+      final updated = transform(current).copyWith();
 
       // Menyimpan hasil perubahan.
 
-      await _prefs.setString(
-        _settingsKey,
-        jsonEncode(updated.toJson()),
-      );
+      await _prefs.setString(_settingsKey, jsonEncode(updated.toJson()));
 
       // Memperbarui halaman yang menggunakan
       // pengaturan aplikasi.
@@ -611,11 +739,12 @@ class SettingsStore {
   //
   // Tidak menghapus kosakata atau progres
   // yang tersimpan pada LearningStore.
+  //
+  // Mode terjemahan kembali ke Otomatis.
+  // Alamat URL server kembali kosong.
   // ==========================================
 
   static Future<AppSettings> reset() {
-    return save(
-      const AppSettings(),
-    );
+    return save(const AppSettings());
   }
 }

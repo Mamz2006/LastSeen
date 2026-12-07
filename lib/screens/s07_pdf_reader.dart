@@ -31,6 +31,13 @@ import 's09_quiz_setup.dart';
 //
 // Riwayat PDF tersimpan secara permanen
 // tanpa harus melakukan terjemahan.
+//
+// Perbaikan:
+// - Menghindari pemrosesan ulang PDF.
+// - Sinkronisasi riwayat S06 dan S07.
+// - Pengelolaan lifecycle dialog kosakata.
+// - Pengelolaan status audio.
+// - Pencegahan callback dokumen lama.
 // ==========================================
 
 class S07PdfReader extends StatefulWidget {
@@ -92,6 +99,19 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   bool _speaking = false;
   bool _saving = false;
   bool _picking = false;
+
+  // ========================================
+  // AUDIO SESSION
+  //
+  // Mencegah proses audio lama mengubah
+  // status audio yang lebih baru.
+  // ========================================
+
+  int _audioSession = 0;
+
+  bool _isAudioSessionActive(int session) {
+    return mounted && session == _audioSession;
+  }
 
   // ========================================
   // PDF HISTORY
@@ -158,6 +178,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   //
   // Tidak membuat duplikasi jika nama dan
   // isi dokumen sama.
+  //
+  // Dokumen internal yang sudah tersimpan
+  // tidak perlu dibandingkan ulang isinya.
   // ========================================
 
   Future<void> _initializeDocument({
@@ -165,10 +188,39 @@ class _S07PdfReaderState extends State<S07PdfReader> {
     required String name,
   }) async {
     try {
-      final document = await PdfHistoryStore.savePdf(
-        sourcePath: path,
-        fileName: name,
-      );
+      // ======================================
+      // PERIKSA RIWAYAT YANG SUDAH TERSIMPAN
+      // ======================================
+
+      final history = await PdfHistoryStore.load();
+
+      if (!mounted) return;
+
+      PdfHistoryItem? existingDocument;
+
+      for (final item in history) {
+        if (item.path == path) {
+          existingDocument = item;
+
+          break;
+        }
+      }
+
+      // ======================================
+      // GUNAKAN DOKUMEN INTERNAL
+      //
+      // Jika S06 sudah menyimpan PDF,
+      // gunakan langsung salinan tersebut.
+      //
+      // Jika belum tersimpan, simpan PDF
+      // menggunakan PdfHistoryStore.
+      // ======================================
+
+      final document = existingDocument ??
+          await PdfHistoryStore.savePdf(
+            sourcePath: path,
+            fileName: name,
+          );
 
       if (!mounted) return;
 
@@ -181,6 +233,10 @@ class _S07PdfReaderState extends State<S07PdfReader> {
         _totalPages = 0;
 
         _zoom = 1.0;
+
+        _selectedText = '';
+
+        _selectedRegion = null;
 
         _documentVersion++;
 
@@ -218,6 +274,10 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
   @override
   void dispose() {
+    // Membatalkan sesi audio yang masih aktif.
+
+    _audioSession++;
+
     _searchResult?.removeListener(
       _onSearchChanged,
     );
@@ -263,7 +323,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _pickPdf() async {
-    if (_picking || _loading) return;
+    if (_picking || _loading || _saving) return;
 
     // ======================================
     // VALIDASI PLATFORM
@@ -332,13 +392,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       // HENTIKAN AUDIO DOKUMEN SEBELUMNYA
       // ====================================
 
-      await _tts.stop();
+      await _stopAudio();
 
       if (!mounted) return;
-
-      setState(() {
-        _speaking = false;
-      });
 
       // ====================================
       // SIMPAN DOKUMEN KE RIWAYAT
@@ -382,6 +438,10 @@ class _S07PdfReaderState extends State<S07PdfReader> {
         _searchOpen = false;
 
         _speaking = false;
+
+        _selectedText = '';
+
+        _selectedRegion = null;
 
         _documentVersion++;
 
@@ -460,6 +520,10 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   ) {
     if (!mounted) return;
 
+    debugPrint(
+      'Gagal memuat PDF: ${details.error}',
+    );
+
     setState(() {
       _loading = false;
 
@@ -470,6 +534,8 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       _selectedText = '';
 
       _selectedRegion = null;
+
+      _searchOpen = false;
     });
   }
 
@@ -536,6 +602,8 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   ) {
     if (!mounted) return;
 
+    if (_loading || _picking || _error != null) return;
+
     setState(() {
       _selectedText = details.selectedText?.trim() ?? '';
 
@@ -565,6 +633,8 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _translateSelected() async {
+    if (!_documentReady) return;
+
     final text = _selectedText.trim();
 
     if (text.isEmpty) {
@@ -575,7 +645,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       return;
     }
 
-    await _tts.stop();
+    await _stopAudio();
 
     if (!mounted) return;
 
@@ -595,127 +665,77 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _copySelected() async {
+    if (!_documentReady) return;
+
     final text = _selectedText.trim();
 
     if (text.isEmpty) return;
 
-    await Clipboard.setData(
-      ClipboardData(
-        text: text,
-      ),
-    );
+    try {
+      await Clipboard.setData(
+        ClipboardData(
+          text: text,
+        ),
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    _clearSelection();
+      _clearSelection();
 
-    _showMessage(
-      'Teks berhasil disalin.',
-    );
+      _showMessage(
+        'Teks berhasil disalin.',
+      );
+    } catch (error) {
+      debugPrint(
+        'Gagal menyalin teks PDF: $error',
+      );
+
+      _showMessage(
+        'Teks gagal disalin.',
+      );
+    }
   }
 
   // ========================================
   // SAVE VOCABULARY
+  //
+  // Dialog memiliki controller tersendiri.
+  //
+  // Controller akan dihapus ketika widget
+  // dialog benar-benar dihancurkan.
+  //
+  // Tidak menggunakan arti dummy.
   // ========================================
 
   Future<void> _saveSelected() async {
+    if (!_documentReady) return;
+
     final text = _selectedText.trim();
 
     if (text.isEmpty || _saving) return;
 
-    final meaningController = TextEditingController();
-
-    String? meaning;
-
-    try {
-      meaning = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) {
-          final dialogColors = dialogContext.appColors;
-
-          return AlertDialog(
-            backgroundColor: dialogColors.surface,
-            surfaceTintColor: dialogColors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(25),
-            ),
-            title: Text(
-              'Simpan kosakata',
-              style: TextStyle(
-                color: dialogColors.ink,
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  text,
-                  style: TextStyle(
-                    color: dialogColors.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                TextField(
-                  controller: meaningController,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Arti Bahasa Indonesia',
-                    hintText: 'Masukkan arti yang benar',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(
-                    dialogContext,
-                  );
-                },
-                child: const Text('Batal'),
-              ),
-              ElevatedButton(
-                onPressed: () {
-                  final value = meaningController.text.trim();
-
-                  if (value.isNotEmpty) {
-                    Navigator.pop(
-                      dialogContext,
-                      value,
-                    );
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: dialogColors.brandPrimary,
-                  foregroundColor: dialogColors.white,
-                ),
-                child: const Text('Simpan'),
-              ),
-            ],
-          );
-        },
-      );
-    } finally {
-      meaningController.dispose();
-    }
-
-    if (!mounted || meaning == null || meaning.trim().isEmpty) {
-      return;
-    }
+    // Mencegah dialog yang sama dibuka
+    // berulang kali sebelum proses selesai.
 
     setState(() {
       _saving = true;
     });
 
     try {
+      final meaning = await showDialog<String>(
+        context: context,
+        builder: (_) => _SaveVocabularyDialog(
+          text: text,
+        ),
+      );
+
+      if (!mounted || meaning == null || meaning.trim().isEmpty) {
+        return;
+      }
+
       await LearningStore.addWord(
         word: text,
-        meaning: meaning,
+        meaning: meaning.trim(),
       );
 
       if (!mounted) return;
@@ -725,7 +745,11 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       _showMessage(
         'Kosakata disimpan ke Library.',
       );
-    } catch (_) {
+    } catch (error) {
+      debugPrint(
+        'Gagal menyimpan kosakata PDF: $error',
+      );
+
       _showMessage(
         'Kosakata gagal disimpan.',
       );
@@ -739,25 +763,60 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   }
 
   // ========================================
-  // TEXT TO SPEECH
+  // STOP AUDIO
+  //
+  // Digunakan ketika:
+  // - Pengguna menghentikan pelafalan.
+  // - Membuka PDF lain.
+  // - Membuka halaman Translate.
+  // - Membuka halaman Quiz.
+  // - Keluar dari PDF Reader.
+  //
+  // Sesi lama dibatalkan agar callback
+  // audio tidak mengubah status sesi baru.
   // ========================================
 
-  Future<void> _speakSelected() async {
-    if (_speaking) {
-      await _tts.stop();
+  Future<void> _stopAudio() async {
+    final session = ++_audioSession;
 
-      if (mounted) {
+    try {
+      await _tts.stop();
+    } catch (error) {
+      debugPrint(
+        'Gagal menghentikan audio PDF: $error',
+      );
+    } finally {
+      if (_isAudioSessionActive(session)) {
         setState(() {
           _speaking = false;
         });
       }
+    }
+  }
+
+  // ========================================
+  // TEXT TO SPEECH
+  //
+  // Menggunakan pelafalan Bahasa Inggris.
+  //
+  // Kecepatan audio mengikuti pengaturan
+  // dari SettingsStore.
+  // ========================================
+
+  Future<void> _speakSelected() async {
+    if (_speaking) {
+      await _stopAudio();
 
       return;
     }
 
+    if (!_documentReady) return;
+
     final text = _selectedText.trim();
 
     if (text.isEmpty) return;
+
+    final session = ++_audioSession;
 
     setState(() {
       _speaking = true;
@@ -766,9 +825,13 @@ class _S07PdfReaderState extends State<S07PdfReader> {
     try {
       await _tts.stop();
 
+      if (!_isAudioSessionActive(session)) return;
+
       final available = await _tts.isLanguageAvailable(
         'en-US',
       );
+
+      if (!_isAudioSessionActive(session)) return;
 
       if (available != true) {
         _showMessage(
@@ -780,25 +843,42 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
       await _tts.setLanguage('en-US');
 
+      if (!_isAudioSessionActive(session)) return;
+
       await _tts.setSpeechRate(
         SettingsStore.notifier.value.ttsSpeechRate,
       );
 
+      if (!_isAudioSessionActive(session)) return;
+
       await _tts.setPitch(1.0);
+
+      if (!_isAudioSessionActive(session)) return;
 
       await _tts.setVolume(1.0);
 
+      if (!_isAudioSessionActive(session)) return;
+
       await _tts.awaitSpeakCompletion(true);
 
-      if (!mounted) return;
+      if (!_isAudioSessionActive(session)) return;
 
       await _tts.speak(text);
-    } catch (_) {
-      _showMessage(
-        'Audio gagal diputar.',
+    } catch (error) {
+      debugPrint(
+        'Gagal memutar audio PDF: $error',
       );
+
+      if (_isAudioSessionActive(session)) {
+        _showMessage(
+          'Audio gagal diputar.',
+        );
+      }
     } finally {
-      if (mounted) {
+      // Hanya sesi aktif yang diperbolehkan
+      // memperbarui status pelafalan.
+
+      if (_isAudioSessionActive(session)) {
         setState(() {
           _speaking = false;
         });
@@ -869,7 +949,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _goBack() async {
-    await _tts.stop();
+    if (_picking || _saving) return;
+
+    await _stopAudio();
 
     if (!mounted) return;
 
@@ -882,10 +964,15 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
   // ========================================
   // QUIZ
+  //
+  // Integrasi sumber materi Quiz PDF
+  // dilakukan pada tahap pengembangan Quiz.
   // ========================================
 
   Future<void> _openQuiz() async {
-    await _tts.stop();
+    if (!_documentReady) return;
+
+    await _stopAudio();
 
     if (!mounted) return;
 
@@ -946,7 +1033,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
           _headerButton(
             icon: Icons.arrow_back_ios_new_rounded,
             tooltip: 'Kembali',
-            onTap: _goBack,
+            onTap: _picking || _saving ? null : _goBack,
           ),
           const SizedBox(width: 15),
           Expanded(
@@ -1000,7 +1087,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Menu PDF',
-                  enabled: !_picking && !_loading,
+                  enabled: !_picking && !_loading && !_saving,
                   color: colors.surface,
                   icon: Icon(
                     Icons.more_vert_rounded,
@@ -1127,7 +1214,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               ),
             IconButton(
               tooltip: 'Hasil sebelumnya',
-              onPressed: result?.hasResult == true
+              onPressed: _documentReady && result?.hasResult == true
                   ? () => result!.previousInstance()
                   : null,
               icon: const Icon(
@@ -1136,7 +1223,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             ),
             IconButton(
               tooltip: 'Hasil berikutnya',
-              onPressed: result?.hasResult == true
+              onPressed: _documentReady && result?.hasResult == true
                   ? () => result!.nextInstance()
                   : null,
               icon: const Icon(
@@ -1224,7 +1311,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             ),
           ),
           IconButton(
-            tooltip: 'Pelafalan',
+            tooltip: _speaking ? 'Hentikan audio' : 'Pelafalan',
             onPressed: _speakSelected,
             icon: Icon(
               _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
@@ -1409,6 +1496,13 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       return _buildEmptyState();
     }
 
+    // Menyimpan versi viewer yang dibangun.
+    //
+    // Callback dari dokumen sebelumnya
+    // tidak boleh memperbarui dokumen baru.
+
+    final viewerVersion = _documentVersion;
+
     return LayoutBuilder(
       builder: (context, constraints) {
         double toolbarTop = 12;
@@ -1440,7 +1534,6 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 ),
                 child: Container(
                   clipBehavior: Clip.antiAlias,
-
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(10),
@@ -1463,13 +1556,16 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                   // Key berubah setiap kali dokumen
                   // dimuat, termasuk ketika dokumen
                   // yang sama dipilih kembali.
+                  //
+                  // Callback diperiksa berdasarkan
+                  // versi dokumen yang aktif.
                   // ==================================
 
                   child: SfPdfViewer.file(
                     _pdfFile!,
                     key: ValueKey(
                       '${_pdfFile!.path}'
-                      '_$_documentVersion',
+                      '_$viewerVersion',
                     ),
                     controller: _pdfController,
                     enableTextSelection: true,
@@ -1480,11 +1576,51 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                     canShowScrollStatus: false,
                     maxZoomLevel: 3.0,
                     pageSpacing: 10,
-                    onDocumentLoaded: _onDocumentLoaded,
-                    onDocumentLoadFailed: _onDocumentFailed,
-                    onTextSelectionChanged: _onTextSelectionChanged,
+
+                    // ==============================
+                    // DOCUMENT LOADED
+                    // ==============================
+
+                    onDocumentLoaded: (details) {
+                      if (!mounted || viewerVersion != _documentVersion) {
+                        return;
+                      }
+
+                      _onDocumentLoaded(details);
+                    },
+
+                    // ==============================
+                    // DOCUMENT FAILED
+                    // ==============================
+
+                    onDocumentLoadFailed: (details) {
+                      if (!mounted || viewerVersion != _documentVersion) {
+                        return;
+                      }
+
+                      _onDocumentFailed(details);
+                    },
+
+                    // ==============================
+                    // TEXT SELECTION
+                    // ==============================
+
+                    onTextSelectionChanged: (details) {
+                      if (!mounted || viewerVersion != _documentVersion) {
+                        return;
+                      }
+
+                      _onTextSelectionChanged(details);
+                    },
+
+                    // ==============================
+                    // PAGE CHANGED
+                    // ==============================
+
                     onPageChanged: (details) {
-                      if (!mounted) return;
+                      if (!mounted || viewerVersion != _documentVersion) {
+                        return;
+                      }
 
                       setState(() {
                         _page = details.newPageNumber;
@@ -1494,8 +1630,15 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                         _selectedRegion = null;
                       });
                     },
+
+                    // ==============================
+                    // ZOOM CHANGED
+                    // ==============================
+
                     onZoomLevelChanged: (details) {
-                      if (!mounted) return;
+                      if (!mounted || viewerVersion != _documentVersion) {
+                        return;
+                      }
 
                       setState(() {
                         _zoom = details.newZoomLevel;
@@ -1850,7 +1993,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
           : BottomNav(
               currentIndex: 1,
               onChanged: (index) async {
-                await _tts.stop();
+                if (_picking || _saving) return;
+
+                await _stopAudio();
 
                 // Memeriksa BuildContext yang sama
                 // setelah proses asynchronous.
@@ -1863,6 +2008,127 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 );
               },
             ),
+    );
+  }
+}
+
+// ==========================================
+// SAVE VOCABULARY DIALOG
+//
+// Dialog memiliki lifecycle sendiri.
+//
+// TextEditingController tidak lagi
+// dikelola oleh halaman PDF Reader.
+//
+// Controller di-dispose ketika widget
+// dialog benar-benar dihancurkan.
+//
+// Desain dialog asli tetap dipertahankan.
+// ==========================================
+
+class _SaveVocabularyDialog extends StatefulWidget {
+  final String text;
+
+  const _SaveVocabularyDialog({
+    required this.text,
+  });
+
+  @override
+  State<_SaveVocabularyDialog> createState() => _SaveVocabularyDialogState();
+}
+
+class _SaveVocabularyDialogState extends State<_SaveVocabularyDialog> {
+  // ========================================
+  // CONTROLLER
+  // ========================================
+
+  final TextEditingController _meaningController = TextEditingController();
+
+  // ========================================
+  // DISPOSE
+  // ========================================
+
+  @override
+  void dispose() {
+    _meaningController.dispose();
+
+    super.dispose();
+  }
+
+  // ========================================
+  // SIMPAN ARTI KOSAKATA
+  // ========================================
+
+  void _submitMeaning() {
+    final value = _meaningController.text.trim();
+
+    if (value.isEmpty) return;
+
+    Navigator.of(context).pop(value);
+  }
+
+  // ========================================
+  // DIALOG UI
+  // ========================================
+
+  @override
+  Widget build(BuildContext context) {
+    final dialogColors = context.appColors;
+
+    return AlertDialog(
+      backgroundColor: dialogColors.surface,
+      surfaceTintColor: dialogColors.transparent,
+      scrollable: true,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(25),
+      ),
+      title: Text(
+        'Simpan kosakata',
+        style: TextStyle(
+          color: dialogColors.ink,
+          fontSize: 19,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.text,
+            style: TextStyle(
+              color: dialogColors.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 18),
+          TextField(
+            controller: _meaningController,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Arti Bahasa Indonesia',
+              hintText: 'Masukkan arti yang benar',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.of(context).pop();
+          },
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _submitMeaning,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: dialogColors.brandPrimary,
+            foregroundColor: dialogColors.white,
+          ),
+          child: const Text('Simpan'),
+        ),
+      ],
     );
   }
 }

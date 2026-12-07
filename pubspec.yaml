@@ -3,13 +3,20 @@ description: A Flutter app for language learning and translation
 publish_to: "none"
 version: 1.0.0+1
 
+# ==========================================
+# SDK ENVIRONMENT
+# Disesuaikan dengan pubspec.lock
+# ==========================================
+
 environment:
-  sdk: ">=3.0.0 <4.0.0"
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
     sdk: flutter
 
+  # Icons
   cupertino_icons: ^1.0.6
 
   # Camera & OCR
@@ -35,10 +42,13 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+  # Code Analysis
   flutter_lints: ^3.0.0
 
 flutter:
   uses-material-design: true
 
+  # Application Assets
   assets:
     - assets/Logo/logo.png

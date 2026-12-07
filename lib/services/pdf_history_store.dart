@@ -313,7 +313,7 @@ class PdfHistoryStore {
       final header = latin1.decode(bytes);
 
       if (!header.contains('%PDF-')) {
-        throw FormatException(
+        throw const FormatException(
           'File bukan dokumen PDF yang valid.',
         );
       }

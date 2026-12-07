@@ -1,12 +1,10 @@
-
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../nav.dart';
 import '../theme/theme_extensions.dart';
+import '../services/pdf_history_store.dart';
 import 's07_pdf_reader.dart';
 
 // ==========================================
@@ -18,18 +16,20 @@ import 's07_pdf_reader.dart';
 // - Terhubung dengan S07 PDF Reader.
 // - Mendukung Light Mode dan Dark Mode.
 // - Upload foto tetap berada di Smart Scan.
+// - Riwayat PDF tersimpan secara lokal.
+// - Terintegrasi dengan PdfHistoryStore.
+// - Mendukung pembukaan kembali dokumen.
+// - Sinkronisasi riwayat dengan S07.
 // ==========================================
 
 class S06ImportDocument extends StatefulWidget {
   const S06ImportDocument({super.key});
 
   @override
-  State<S06ImportDocument> createState() =>
-      _S06ImportDocumentState();
+  State<S06ImportDocument> createState() => _S06ImportDocumentState();
 }
 
-class _S06ImportDocumentState
-    extends State<S06ImportDocument> {
+class _S06ImportDocumentState extends State<S06ImportDocument> {
   // ==========================================
   // WARNA DARI TEMA TERPUSAT
   // ==========================================
@@ -42,10 +42,144 @@ class _S06ImportDocumentState
 
   bool _busy = false;
 
-  // Daftar PDF yang dipilih pengguna selama
-  // halaman Import PDF masih aktif.
+  bool _loadingHistory = true;
 
-  final List<_RecentPdf> _recentFiles = [];
+  bool _historyError = false;
+
+  // Digunakan untuk mencegah hasil pembacaan
+  // riwayat lama menimpa hasil yang lebih baru.
+
+  int _historyRequestId = 0;
+
+  // Daftar PDF berasal dari penyimpanan lokal.
+  //
+  // Tidak lagi menggunakan model _RecentPdf
+  // yang hanya tersimpan selama halaman aktif.
+
+  List<PdfHistoryItem> _recentFiles = [];
+
+  // ==========================================
+  // STATUS INTERAKSI
+  // ==========================================
+
+  bool get _isLocked => _busy || _loadingHistory;
+
+  // ==========================================
+  // INISIALISASI HALAMAN
+  //
+  // Membaca riwayat PDF yang sudah tersimpan
+  // ketika halaman Import PDF dibuka.
+  //
+  // Listener digunakan untuk menerima perubahan
+  // riwayat dari halaman lain, termasuk S07.
+  // ==========================================
+
+  @override
+  void initState() {
+    super.initState();
+
+    PdfHistoryStore.changes.addListener(
+      _onHistoryChanged,
+    );
+
+    _loadHistory();
+  }
+
+  // ==========================================
+  // DISPOSE
+  //
+  // Menghapus listener ketika halaman ditutup
+  // untuk mencegah memory leak.
+  // ==========================================
+
+  @override
+  void dispose() {
+    PdfHistoryStore.changes.removeListener(
+      _onHistoryChanged,
+    );
+
+    _historyRequestId++;
+
+    super.dispose();
+  }
+
+  // ==========================================
+  // LISTENER PERUBAHAN RIWAYAT
+  // ==========================================
+
+  void _onHistoryChanged() {
+    if (!mounted) return;
+
+    _loadHistory(
+      showLoading: false,
+    );
+  }
+
+  // ==========================================
+  // LOAD RIWAYAT PDF
+  //
+  // Data dibaca dari PdfHistoryStore.
+  //
+  // Riwayat tetap tersedia meskipun:
+  // - Halaman ditutup.
+  // - Pengguna berpindah halaman.
+  // - Aplikasi ditutup dan dibuka kembali.
+  // ==========================================
+
+  Future<void> _loadHistory({
+    bool showLoading = true,
+  }) async {
+    if (!mounted) return;
+
+    final requestId = ++_historyRequestId;
+
+    // Penyimpanan riwayat menggunakan file
+    // lokal yang belum didukung pada Web.
+
+    if (kIsWeb) {
+      setState(() {
+        _recentFiles = [];
+        _loadingHistory = false;
+        _historyError = false;
+      });
+
+      return;
+    }
+
+    if (showLoading) {
+      setState(() {
+        _loadingHistory = true;
+        _historyError = false;
+      });
+    }
+
+    try {
+      final history = await PdfHistoryStore.load();
+
+      if (!mounted || requestId != _historyRequestId) {
+        return;
+      }
+
+      setState(() {
+        _recentFiles = history;
+        _loadingHistory = false;
+        _historyError = false;
+      });
+    } catch (error) {
+      debugPrint(
+        'Gagal membaca riwayat PDF: $error',
+      );
+
+      if (!mounted || requestId != _historyRequestId) {
+        return;
+      }
+
+      setState(() {
+        _loadingHistory = false;
+        _historyError = true;
+      });
+    }
+  }
 
   // ==========================================
   // NOTIFIKASI
@@ -74,10 +208,33 @@ class _S06ImportDocumentState
   // Tidak menggunakan FilePicker.platform.
   //
   // Pengguna hanya dapat memilih dokumen PDF.
+  //
+  // Dokumen disimpan ke penyimpanan internal
+  // melalui PdfHistoryStore sebelum dibuka.
   // ==========================================
 
   Future<void> _importPdf() async {
-    if (_busy) return;
+    if (_isLocked) return;
+
+    // ======================================
+    // PEMERIKSAAN PLATFORM
+    //
+    // S07 versi sekarang membaca file
+    // berdasarkan path lokal.
+    //
+    // Flutter Web membutuhkan integrasi bytes
+    // pada PDF Reader.
+    // ======================================
+
+    if (kIsWeb) {
+      _showMessage(
+        'Pembacaan PDF melalui browser '
+        'belum tersedia. Gunakan aplikasi '
+        'Android untuk membuka dokumen.',
+      );
+
+      return;
+    }
 
     setState(() {
       _busy = true;
@@ -112,26 +269,6 @@ class _S06ImportDocumentState
         return;
       }
 
-      // ======================================
-      // PEMERIKSAAN PLATFORM
-      //
-      // S07 versi sekarang membaca file
-      // berdasarkan path lokal.
-      //
-      // Flutter Web membutuhkan integrasi bytes
-      // pada PDF Reader.
-      // ======================================
-
-      if (kIsWeb) {
-        _showMessage(
-          'Pembacaan PDF melalui browser '
-          'belum tersedia. Gunakan aplikasi '
-          'Android untuk membuka dokumen.',
-        );
-
-        return;
-      }
-
       final path = selected.path;
 
       if (path == null || path.trim().isEmpty) {
@@ -144,56 +281,68 @@ class _S06ImportDocumentState
 
       // ======================================
       // VALIDASI FILE
+      //
+      // Pemeriksaan file dilakukan oleh
+      // PdfHistoryStore:
+      //
+      // - File tersedia.
+      // - File tidak kosong.
+      // - Header PDF valid.
+      // - Nama dokumen valid.
       // ======================================
-
-      final file = File(path);
-
-      final exists = await file.exists();
-
-      if (!mounted) return;
-
-      if (!exists) {
-        _showMessage(
-          'Dokumen PDF tidak ditemukan.',
-        );
-
-        return;
-      }
-
-      final fileSize = await file.length();
-
-      if (!mounted) return;
-
-      if (fileSize <= 0) {
-        _showMessage(
-          'Dokumen PDF kosong atau tidak valid.',
-        );
-
-        return;
-      }
 
       // ======================================
       // DATA DOKUMEN ASLI
+      //
+      // PdfHistoryStore membuat salinan PDF
+      // ke penyimpanan internal aplikasi.
+      //
+      // Dokumen asli pengguna tidak diubah.
       // ======================================
 
-      final document = _RecentPdf(
-        name: name,
-        path: path,
-        size: fileSize,
+      final document = await PdfHistoryStore.savePdf(
+        sourcePath: path,
+        fileName: name,
       );
+
+      if (!mounted) return;
 
       // ======================================
       // SIMPAN KE DAFTAR FILE TERAKHIR
+      //
+      // Metadata sudah disimpan oleh service.
+      // Daftar riwayat dimuat kembali agar
+      // menampilkan data yang paling baru.
       // ======================================
 
-      _rememberFile(document);
+      await _loadHistory(
+        showLoading: false,
+      );
+
+      if (!mounted) return;
 
       // ======================================
       // MENUJU PDF READER
       // ======================================
 
       await _openPdfReader(document);
-    } catch (_) {
+    } on FormatException catch (error) {
+      _showMessage(
+        error.message,
+      );
+    } on ArgumentError catch (error) {
+      _showMessage(
+        error.message?.toString() ?? 'Dokumen PDF tidak valid.',
+      );
+    } on StateError catch (error) {
+      _showMessage(
+        error.message,
+      );
+    } catch (error) {
+      debugPrint(
+        'Gagal mengimpor dokumen PDF: $error',
+      );
+
       _showMessage(
         'Gagal membuka dokumen PDF. '
         'Silakan coba kembali.',
@@ -208,43 +357,17 @@ class _S06ImportDocumentState
   }
 
   // ==========================================
-  // FILE TERAKHIR
-  //
-  // Tidak menggunakan nama file contoh.
-  // Tidak menggunakan data jumlah halaman palsu.
-  //
-  // Dokumen yang sama tidak ditampilkan
-  // berulang kali.
-  // ==========================================
-
-  void _rememberFile(_RecentPdf document) {
-    if (!mounted) return;
-
-    setState(() {
-      _recentFiles.removeWhere(
-        (item) => item.path == document.path,
-      );
-
-      _recentFiles.insert(0, document);
-
-      // Batasi daftar file terakhir menjadi
-      // maksimal lima dokumen.
-
-      if (_recentFiles.length > 5) {
-        _recentFiles.removeRange(
-          5,
-          _recentFiles.length,
-        );
-      }
-    });
-  }
-
-  // ==========================================
   // BUKA PDF READER
+  //
+  // Menggunakan path salinan dokumen yang
+  // tersimpan di penyimpanan internal.
+  //
+  // Setelah kembali dari PDF Reader, daftar
+  // dokumen diperbarui kembali.
   // ==========================================
 
   Future<void> _openPdfReader(
-    _RecentPdf document,
+    PdfHistoryItem document,
   ) async {
     if (!mounted) return;
 
@@ -256,37 +379,47 @@ class _S06ImportDocumentState
         ),
       ),
     );
+
+    if (!mounted) return;
+
+    await _loadHistory(
+      showLoading: false,
+    );
   }
 
   // ==========================================
   // BUKA KEMBALI FILE TERAKHIR
+  //
+  // PdfHistoryStore memeriksa ketersediaan PDF,
+  // memperbarui waktu terakhir dibuka, dan
+  // memindahkan dokumen ke posisi teratas.
   // ==========================================
 
   Future<void> _openRecentPdf(
-    _RecentPdf document,
+    PdfHistoryItem document,
   ) async {
-    if (_busy) return;
+    if (_isLocked) return;
 
     setState(() {
       _busy = true;
     });
 
     try {
-      final file = File(document.path);
-
-      final exists = await file.exists();
+      final updatedDocument = await PdfHistoryStore.openPdf(
+        document.id,
+      );
 
       if (!mounted) return;
 
       // File mungkin sudah dihapus atau
-      // dipindahkan dari penyimpanan perangkat.
+      // tidak tersedia di penyimpanan aplikasi.
 
-      if (!exists) {
-        setState(() {
-          _recentFiles.removeWhere(
-            (item) => item.path == document.path,
-          );
-        });
+      if (updatedDocument == null) {
+        await _loadHistory(
+          showLoading: false,
+        );
+
+        if (!mounted) return;
 
         _showMessage(
           'File sudah tidak tersedia. '
@@ -296,28 +429,28 @@ class _S06ImportDocumentState
         return;
       }
 
-      final fileSize = await file.length();
+      await _loadHistory(
+        showLoading: false,
+      );
 
       if (!mounted) return;
 
-      if (fileSize <= 0) {
-        _showMessage(
-          'Dokumen PDF kosong atau tidak valid.',
-        );
-
-        return;
-      }
-
-      final updatedDocument = _RecentPdf(
-        name: document.name,
-        path: document.path,
-        size: fileSize,
+      await _openPdfReader(
+        updatedDocument,
+      );
+    } on FormatException catch (error) {
+      _showMessage(
+        error.message,
+      );
+    } on StateError catch (error) {
+      _showMessage(
+        error.message,
+      );
+    } catch (error) {
+      debugPrint(
+        'Gagal membuka kembali dokumen PDF: $error',
       );
 
-      _rememberFile(updatedDocument);
-
-      await _openPdfReader(updatedDocument);
-    } catch (_) {
       _showMessage(
         'Dokumen PDF tidak dapat dibuka kembali.',
       );
@@ -332,23 +465,13 @@ class _S06ImportDocumentState
 
   // ==========================================
   // FORMAT UKURAN FILE
+  //
+  // Format ukuran file menggunakan getter
+  // formattedSize dari PdfHistoryItem.
+  //
+  // Tidak diperlukan lagi method format
+  // ukuran file terpisah pada halaman S06.
   // ==========================================
-
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) {
-      return '$bytes B';
-    }
-
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-  }
 
   // ==========================================
   // TOMBOL KEMBALI
@@ -370,15 +493,12 @@ class _S06ImportDocumentState
 
   @override
   Widget build(BuildContext context) {
-    final embedded =
-        MainTabShell.isEmbedded(context);
+    final embedded = MainTabShell.isEmbedded(context);
 
     return PopScope(
       canPop: !_busy,
-
       child: Scaffold(
         backgroundColor: colors.background,
-
         body: SafeArea(
           child: Column(
             children: [
@@ -388,23 +508,16 @@ class _S06ImportDocumentState
                     constraints: const BoxConstraints(
                       maxWidth: 500,
                     ),
-
                     child: SingleChildScrollView(
-                      physics:
-                          const BouncingScrollPhysics(),
-
-                      padding:
-                          const EdgeInsets.fromLTRB(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(
                         24,
                         26,
                         24,
                         28,
                       ),
-
                       child: Column(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.start,
-
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // ==========================
                           // HEADER
@@ -426,17 +539,11 @@ class _S06ImportDocumentState
 
                           if (_busy) ...[
                             const SizedBox(height: 16),
-
                             ClipRRect(
-                              borderRadius:
-                                  BorderRadius.circular(10),
-
+                              borderRadius: BorderRadius.circular(10),
                               child: LinearProgressIndicator(
                                 color: colors.primary,
-
-                                backgroundColor:
-                                    colors.selected,
-
+                                backgroundColor: colors.selected,
                                 minHeight: 5,
                               ),
                             ),
@@ -458,7 +565,6 @@ class _S06ImportDocumentState
 
                           Text(
                             'File terakhir',
-
                             style: TextStyle(
                               color: colors.ink,
                               fontSize: 19,
@@ -484,8 +590,7 @@ class _S06ImportDocumentState
               // NAVIGASI BAWAH
               // ==============================
 
-              if (!embedded)
-                _buildBottomNavigation(),
+              if (!embedded) _buildBottomNavigation(),
             ],
           ),
         ),
@@ -502,57 +607,42 @@ class _S06ImportDocumentState
       children: [
         Material(
           color: colors.surface,
-
           shape: CircleBorder(
             side: BorderSide(
               color: colors.border,
               width: 1.5,
             ),
           ),
-
           child: InkWell(
             customBorder: const CircleBorder(),
-
             onTap: _busy ? null : _goBack,
-
             child: SizedBox(
               height: 48,
               width: 48,
-
               child: Icon(
                 Icons.arrow_back_rounded,
-
                 color: colors.ink,
-
                 size: 22,
               ),
             ),
           ),
         ),
-
         const SizedBox(width: 15),
-
         Expanded(
           child: Column(
-            crossAxisAlignment:
-                CrossAxisAlignment.start,
-
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'Import PDF',
-
                 style: TextStyle(
                   color: colors.ink,
                   fontSize: 27,
                   fontWeight: FontWeight.w700,
                 ),
               ),
-
               const SizedBox(height: 4),
-
               Text(
                 'Baca dan terjemahkan dokumen',
-
                 style: TextStyle(
                   color: colors.muted,
                   fontSize: 13,
@@ -579,41 +669,29 @@ class _S06ImportDocumentState
   Widget _buildUploadArea() {
     return Semantics(
       button: true,
-
-      enabled: !_busy,
-
+      enabled: !_isLocked,
       label: 'Pilih dokumen PDF dari perangkat',
-
       child: Material(
         color: colors.selected,
-
         borderRadius: BorderRadius.circular(30),
-
         child: InkWell(
-          onTap: _busy ? null : _importPdf,
-
+          onTap: _isLocked ? null : _importPdf,
           borderRadius: BorderRadius.circular(30),
-
           child: CustomPaint(
             foregroundPainter: _DashedBorderPainter(
               color: colors.primary.withValues(
                 alpha: 0.55,
               ),
             ),
-
             child: SizedBox(
               width: double.infinity,
-
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 28,
                 ),
-
                 child: Column(
-                  mainAxisAlignment:
-                      MainAxisAlignment.center,
-
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     // ==========================
                     // IKON UPLOAD PDF
@@ -622,31 +700,23 @@ class _S06ImportDocumentState
                     Container(
                       width: 75,
                       height: 75,
-
                       decoration: BoxDecoration(
                         color: colors.brandPrimary,
-
-                        borderRadius:
-                            BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(24),
                       ),
-
                       child: Center(
                         child: _busy
                             ? SizedBox(
                                 width: 28,
                                 height: 28,
-
-                                child:
-                                    CircularProgressIndicator(
+                                child: CircularProgressIndicator(
                                   color: colors.white,
                                   strokeWidth: 2.5,
                                 ),
                               )
                             : Icon(
                                 Icons.upload_file_rounded,
-
                                 color: colors.white,
-
                                 size: 34,
                               ),
                       ),
@@ -659,12 +729,8 @@ class _S06ImportDocumentState
                     // ==========================
 
                     Text(
-                      _busy
-                          ? 'Membuka dokumen...'
-                          : 'Pilih dokumen PDF',
-
+                      _busy ? 'Membuka dokumen...' : 'Pilih dokumen PDF',
                       textAlign: TextAlign.center,
-
                       style: TextStyle(
                         color: colors.ink,
                         fontSize: 19,
@@ -680,9 +746,7 @@ class _S06ImportDocumentState
 
                     Text(
                       'Format yang didukung: .pdf',
-
                       textAlign: TextAlign.center,
-
                       style: TextStyle(
                         color: colors.muted,
                         fontSize: 14,
@@ -696,42 +760,26 @@ class _S06ImportDocumentState
                     // ==========================
 
                     Container(
-                      padding:
-                          const EdgeInsets.symmetric(
+                      padding: const EdgeInsets.symmetric(
                         horizontal: 18,
                         vertical: 10,
                       ),
-
                       decoration: BoxDecoration(
-                        gradient: _busy
-                            ? null
-                            : colors.primaryGradient,
-
-                        color: _busy
-                            ? colors.disabled
-                            : null,
-
-                        borderRadius:
-                            BorderRadius.circular(25),
+                        gradient: _isLocked ? null : colors.primaryGradient,
+                        color: _isLocked ? colors.disabled : null,
+                        borderRadius: BorderRadius.circular(25),
                       ),
-
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-
                         children: [
                           Icon(
                             Icons.folder_open_rounded,
-
                             color: colors.white,
-
                             size: 19,
                           ),
-
                           const SizedBox(width: 8),
-
                           Text(
                             'Pilih file PDF',
-
                             style: TextStyle(
                               color: colors.white,
                               fontSize: 13,
@@ -760,67 +808,48 @@ class _S06ImportDocumentState
   Widget _buildTip() {
     return Container(
       width: double.infinity,
-
       padding: const EdgeInsets.all(19),
-
       decoration: BoxDecoration(
         color: colors.selected,
-
         borderRadius: BorderRadius.circular(22),
       ),
-
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.info_outline_rounded,
-
             color: colors.primary,
-
             size: 22,
           ),
-
           const SizedBox(width: 15),
-
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
-
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Tips memilih dokumen',
-
                   style: TextStyle(
                     color: colors.primary,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-
                 const SizedBox(height: 7),
-
                 Text(
                   'Gunakan PDF yang memiliki teks '
                   'yang dapat diseleksi untuk '
                   'menggunakan fitur pemilihan teks.',
-
                   style: TextStyle(
                     color: colors.ink,
                     fontSize: 13,
                     height: 1.5,
                   ),
                 ),
-
                 const SizedBox(height: 7),
-
                 Text(
                   'PDF hasil scan dapat dibaca, '
                   'tetapi pemilihan teks memerlukan '
                   'OCR yang belum tersedia.',
-
                   style: TextStyle(
                     color: colors.muted,
                     fontSize: 12,
@@ -840,9 +869,32 @@ class _S06ImportDocumentState
   //
   // Menampilkan dokumen yang benar-benar
   // dipilih oleh pengguna.
+  //
+  // Data berasal dari penyimpanan lokal
+  // PdfHistoryStore.
   // ==========================================
 
   Widget _buildRecentFiles() {
+    // ======================================
+    // LOADING RIWAYAT
+    // ======================================
+
+    if (_loadingHistory) {
+      return _buildHistoryLoading();
+    }
+
+    // ======================================
+    // ERROR RIWAYAT
+    // ======================================
+
+    if (_historyError) {
+      return _buildHistoryError();
+    }
+
+    // ======================================
+    // RIWAYAT KOSONG
+    // ======================================
+
     if (_recentFiles.isEmpty) {
       return _buildEmptyRecentFiles();
     }
@@ -852,36 +904,171 @@ class _S06ImportDocumentState
         horizontal: 20,
         vertical: 4,
       ),
-
       decoration: BoxDecoration(
         color: colors.surface,
-
         border: Border.all(
           color: colors.border,
           width: 1.3,
         ),
-
         borderRadius: BorderRadius.circular(22),
       ),
-
       child: Column(
         children: [
-          for (
-            int index = 0;
-            index < _recentFiles.length;
-            index++
-          ) ...[
+          for (int index = 0; index < _recentFiles.length; index++) ...[
             _recentFile(
               document: _recentFiles[index],
             ),
-
             if (index < _recentFiles.length - 1)
               Divider(
                 height: 1,
-
                 color: colors.border,
               ),
           ],
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // LOADING STATE FILE TERAKHIR
+  //
+  // Ditampilkan ketika aplikasi membaca
+  // riwayat PDF dari penyimpanan lokal.
+  // ==========================================
+
+  Widget _buildHistoryLoading() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: 22,
+        vertical: 26,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(
+          color: colors.border,
+          width: 1.3,
+        ),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        children: [
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(
+              color: colors.primary,
+              strokeWidth: 2.5,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Memuat dokumen...',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.ink,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Membaca riwayat PDF dari '
+            'penyimpanan perangkat.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.muted,
+              fontSize: 12,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // ERROR STATE FILE TERAKHIR
+  //
+  // Memberikan informasi apabila riwayat
+  // PDF gagal dibaca.
+  //
+  // Pengguna dapat mencoba kembali tanpa
+  // perlu menutup aplikasi.
+  // ==========================================
+
+  Widget _buildHistoryError() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: 22,
+        vertical: 26,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(
+          color: colors.border,
+          width: 1.3,
+        ),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: colors.errorBackground,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Icon(
+              Icons.error_outline_rounded,
+              color: colors.error,
+              size: 29,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Riwayat gagal dimuat',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.ink,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Riwayat dokumen PDF tidak dapat '
+            'dibaca. Silakan coba kembali.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.muted,
+              fontSize: 12,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextButton.icon(
+            onPressed: _busy
+                ? null
+                : () {
+                    _loadHistory();
+                  },
+            icon: Icon(
+              Icons.refresh_rounded,
+              color: colors.primary,
+              size: 19,
+            ),
+            label: Text(
+              'Coba kembali',
+              style: TextStyle(
+                color: colors.primary,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -894,67 +1081,48 @@ class _S06ImportDocumentState
   Widget _buildEmptyRecentFiles() {
     return Container(
       width: double.infinity,
-
       padding: const EdgeInsets.symmetric(
         horizontal: 22,
         vertical: 26,
       ),
-
       decoration: BoxDecoration(
         color: colors.surface,
-
         border: Border.all(
           color: colors.border,
           width: 1.3,
         ),
-
         borderRadius: BorderRadius.circular(22),
       ),
-
       child: Column(
         children: [
           Container(
             width: 56,
             height: 56,
-
             decoration: BoxDecoration(
               color: colors.selected,
-
-              borderRadius:
-                  BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(18),
             ),
-
             child: Icon(
               Icons.folder_open_rounded,
-
               color: colors.primary,
-
               size: 29,
             ),
           ),
-
           const SizedBox(height: 14),
-
           Text(
             'Belum ada dokumen',
-
             textAlign: TextAlign.center,
-
             style: TextStyle(
               color: colors.ink,
               fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
           ),
-
           const SizedBox(height: 6),
-
           Text(
             'Dokumen PDF yang kamu pilih '
             'akan muncul di sini.',
-
             textAlign: TextAlign.center,
-
             style: TextStyle(
               color: colors.muted,
               fontSize: 12,
@@ -968,26 +1136,23 @@ class _S06ImportDocumentState
 
   // ==========================================
   // ITEM FILE TERAKHIR
+  //
+  // Menggunakan model PdfHistoryItem dari
+  // PdfHistoryStore.
   // ==========================================
 
   Widget _recentFile({
-    required _RecentPdf document,
+    required PdfHistoryItem document,
   }) {
     return Material(
       color: colors.transparent,
-
       child: InkWell(
-        onTap: _busy
-            ? null
-            : () => _openRecentPdf(document),
-
+        onTap: _isLocked ? null : () => _openRecentPdf(document),
         borderRadius: BorderRadius.circular(12),
-
         child: Padding(
           padding: const EdgeInsets.symmetric(
             vertical: 16,
           ),
-
           child: Row(
             children: [
               // ==============================
@@ -997,19 +1162,13 @@ class _S06ImportDocumentState
               Container(
                 width: 45,
                 height: 45,
-
                 decoration: BoxDecoration(
                   color: colors.errorBackground,
-
-                  borderRadius:
-                      BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-
                 child: Icon(
                   Icons.picture_as_pdf_outlined,
-
                   color: colors.error,
-
                   size: 24,
                 ),
               ),
@@ -1022,30 +1181,21 @@ class _S06ImportDocumentState
 
               Expanded(
                 child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       document.name,
-
                       maxLines: 2,
-
-                      overflow:
-                          TextOverflow.ellipsis,
-
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: colors.ink,
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-
                     const SizedBox(height: 5),
-
                     Text(
-                      'PDF · ${_formatFileSize(document.size)}',
-
+                      'PDF · ${document.formattedSize}',
                       style: TextStyle(
                         color: colors.muted,
                         fontSize: 13,
@@ -1059,9 +1209,7 @@ class _S06ImportDocumentState
 
               Icon(
                 Icons.chevron_right_rounded,
-
                 color: colors.muted,
-
                 size: 22,
               ),
             ],
@@ -1097,40 +1245,30 @@ class _S06ImportDocumentState
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
-
         border: Border(
           top: BorderSide(
             color: colors.border,
           ),
         ),
       ),
-
       padding: const EdgeInsets.fromLTRB(
         12,
         8,
         12,
         8,
       ),
-
       child: Row(
         children: List.generate(
           labels.length,
-
           (index) {
             final selected = index == 1;
 
             return Expanded(
               child: InkWell(
-                onTap: _busy
-                    ? null
-                    : () => openTab(context, index),
-
-                borderRadius:
-                    BorderRadius.circular(15),
-
+                onTap: _busy ? null : () => openTab(context, index),
+                borderRadius: BorderRadius.circular(15),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-
                   children: [
                     // ==========================
                     // IKON NAVIGASI
@@ -1139,23 +1277,13 @@ class _S06ImportDocumentState
                     Container(
                       width: 49,
                       height: 35,
-
                       decoration: BoxDecoration(
-                        color: selected
-                            ? colors.selected
-                            : colors.transparent,
-
-                        borderRadius:
-                            BorderRadius.circular(22),
+                        color: selected ? colors.selected : colors.transparent,
+                        borderRadius: BorderRadius.circular(22),
                       ),
-
                       child: Icon(
                         icons[index],
-
-                        color: selected
-                            ? colors.primary
-                            : colors.inactive,
-
+                        color: selected ? colors.primary : colors.inactive,
                         size: 22,
                       ),
                     ),
@@ -1168,20 +1296,13 @@ class _S06ImportDocumentState
 
                     FittedBox(
                       fit: BoxFit.scaleDown,
-
                       child: Text(
                         labels[index],
-
                         style: TextStyle(
-                          color: selected
-                              ? colors.primary
-                              : colors.muted,
-
+                          color: selected ? colors.primary : colors.muted,
                           fontSize: 11,
-
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
                         ),
                       ),
                     ),
@@ -1199,21 +1320,14 @@ class _S06ImportDocumentState
 // ==========================================
 // MODEL FILE PDF TERAKHIR
 //
-// Data berdasarkan dokumen asli
-// yang dipilih pengguna.
+// Model _RecentPdf tidak lagi digunakan.
+//
+// Data dokumen sekarang menggunakan
+// PdfHistoryItem dari PdfHistoryStore.
+//
+// Seluruh metadata dokumen tersimpan secara
+// lokal melalui service tersebut.
 // ==========================================
-
-class _RecentPdf {
-  const _RecentPdf({
-    required this.name,
-    required this.path,
-    required this.size,
-  });
-
-  final String name;
-  final String path;
-  final int size;
-}
 
 // ==========================================
 // BORDER PUTUS-PUTUS AREA UPLOAD
@@ -1242,7 +1356,6 @@ class _DashedBorderPainter extends CustomPainter {
             size.width - 2,
             size.height - 2,
           ),
-
           const Radius.circular(29),
         ),
       );
@@ -1251,13 +1364,10 @@ class _DashedBorderPainter extends CustomPainter {
       double distance = 0;
 
       while (distance < metric.length) {
-        final end = distance + 6 < metric.length
-            ? distance + 6
-            : metric.length;
+        final end = distance + 6 < metric.length ? distance + 6 : metric.length;
 
         canvas.drawPath(
           metric.extractPath(distance, end),
-
           paint,
         );
 
