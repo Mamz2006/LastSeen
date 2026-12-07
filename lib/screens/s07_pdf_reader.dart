@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +11,7 @@ import '../nav.dart';
 import '../theme/theme_extensions.dart';
 import '../services/settings_store.dart';
 import '../services/learning_store.dart';
+import '../services/pdf_history_store.dart';
 import '../widgets/bottom_nav.dart';
 
 import 's02_translate_home.dart';
@@ -23,6 +25,12 @@ import 's09_quiz_setup.dart';
 // Compatible with:
 // file_picker 13.4.1
 // syncfusion_flutter_pdfviewer 35.2.15
+//
+// Integrated with:
+// PdfHistoryStore
+//
+// Riwayat PDF tersimpan secara permanen
+// tanpa harus melakukan terjemahan.
 // ==========================================
 
 class S07PdfReader extends StatefulWidget {
@@ -85,10 +93,26 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   bool _saving = false;
   bool _picking = false;
 
+  // ========================================
+  // PDF HISTORY
+  //
+  // Versi dokumen digunakan untuk membangun
+  // ulang viewer ketika PDF dibuka kembali.
+  //
+  // Meskipun path dokumen sama, viewer
+  // tetap dapat memuat ulang dokumen.
+  // ========================================
+
+  int _documentVersion = 0;
+
   bool get _hasSelection => _selectedText.trim().isNotEmpty;
 
   bool get _documentReady =>
-      _pdfFile != null && !_loading && _error == null && _totalPages > 0;
+      _pdfFile != null &&
+      !_loading &&
+      !_picking &&
+      _error == null &&
+      _totalPages > 0;
 
   // ========================================
   // LIFECYCLE
@@ -101,20 +125,107 @@ class _S07PdfReaderState extends State<S07PdfReader> {
     final path = widget.filePath;
 
     if (path != null && path.trim().isNotEmpty) {
-      _pdfFile = File(path);
+      _fileName = widget.fileName ?? path.replaceAll('\\', '/').split('/').last;
 
-      _fileName = widget.fileName ?? path.split(Platform.pathSeparator).last;
+      if (kIsWeb) {
+        _error = 'Pembacaan PDF lokal melalui browser '
+            'belum tersedia.';
+
+        return;
+      }
 
       _loading = true;
+
+      // Memuat dokumen yang dikirim melalui S06
+      // atau halaman lain.
+
+      _initializeDocument(
+        path: path,
+        name: _fileName,
+      );
+    }
+  }
+
+  // ========================================
+  // INITIALIZE DOCUMENT
+  //
+  // Jika dokumen berasal dari S06,
+  // PdfHistoryStore akan menemukan salinan
+  // yang sudah tersimpan.
+  //
+  // Jika dokumen berasal dari halaman lain,
+  // dokumen akan disimpan ke riwayat.
+  //
+  // Tidak membuat duplikasi jika nama dan
+  // isi dokumen sama.
+  // ========================================
+
+  Future<void> _initializeDocument({
+    required String path,
+    required String name,
+  }) async {
+    try {
+      final document = await PdfHistoryStore.savePdf(
+        sourcePath: path,
+        fileName: name,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _pdfFile = File(document.path);
+
+        _fileName = document.name;
+
+        _page = 1;
+        _totalPages = 0;
+
+        _zoom = 1.0;
+
+        _documentVersion++;
+
+        _loading = true;
+
+        _error = null;
+      });
+    } on FormatException catch (error) {
+      debugPrint(
+        'Format PDF tidak valid: $error',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _loading = false;
+
+        _error = 'File bukan dokumen PDF yang valid.';
+      });
+    } catch (error) {
+      debugPrint(
+        'Gagal memuat dokumen PDF: $error',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _loading = false;
+
+        _error = 'Dokumen PDF tidak dapat dibuka. '
+            'Silakan pilih kembali dokumen.';
+      });
     }
   }
 
   @override
   void dispose() {
-    _searchResult?.removeListener(_onSearchChanged);
+    _searchResult?.removeListener(
+      _onSearchChanged,
+    );
+
     _searchResult?.clear();
 
     _pdfController.dispose();
+
     _searchController.dispose();
 
     _tts.stop();
@@ -146,65 +257,171 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   //
   // Menggunakan FilePicker.pickFile().
   // Tidak lagi menggunakan .platform.
+  //
+  // Dokumen yang dipilih langsung disimpan
+  // melalui PdfHistoryStore.
   // ========================================
 
   Future<void> _pickPdf() async {
-    if (_picking) return;
+    if (_picking || _loading) return;
+
+    // ======================================
+    // VALIDASI PLATFORM
+    // ======================================
+
+    if (kIsWeb) {
+      _showMessage(
+        'Pembacaan PDF melalui browser '
+        'belum tersedia. Gunakan aplikasi '
+        'Android untuk membuka dokumen.',
+      );
+
+      return;
+    }
 
     setState(() {
       _picking = true;
     });
 
     try {
+      // ====================================
+      // PILIH DOKUMEN PDF
+      // ====================================
+
       final selected = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
 
-      if (!mounted || selected == null) return;
+      // Pengguna membatalkan pemilihan file.
+
+      if (!mounted || selected == null) {
+        return;
+      }
+
+      // ====================================
+      // VALIDASI FORMAT
+      // ====================================
+
+      final name = selected.name;
+
+      if (!name.toLowerCase().endsWith('.pdf')) {
+        _showMessage(
+          'Format file tidak didukung. '
+          'Silakan pilih dokumen PDF.',
+        );
+
+        return;
+      }
+
+      // ====================================
+      // VALIDASI LOKASI FILE
+      // ====================================
 
       final path = selected.path;
 
-      if (path == null) {
-        _showMessage('File PDF tidak dapat dibaca.');
+      if (path == null || path.trim().isEmpty) {
+        _showMessage(
+          'File PDF tidak dapat dibaca.',
+        );
+
         return;
       }
 
-      final file = File(path);
-
-      if (!await file.exists()) {
-        _showMessage('File PDF tidak ditemukan.');
-        return;
-      }
-
-      if (await file.length() == 0) {
-        _showMessage('File PDF kosong atau rusak.');
-        return;
-      }
-
-      if (!mounted) return;
+      // ====================================
+      // HENTIKAN AUDIO DOKUMEN SEBELUMNYA
+      // ====================================
 
       await _tts.stop();
 
       if (!mounted) return;
 
+      setState(() {
+        _speaking = false;
+      });
+
+      // ====================================
+      // SIMPAN DOKUMEN KE RIWAYAT
+      //
+      // Dokumen disalin ke folder internal
+      // LastSeen sebelum dibuka.
+      //
+      // Daftar file terakhir pada S06
+      // diperbarui melalui notifier service.
+      // ====================================
+
+      final document = await PdfHistoryStore.savePdf(
+        sourcePath: path,
+        fileName: name,
+      );
+
+      if (!mounted) return;
+
+      // ====================================
+      // RESET SEARCH DAN SELECTION
+      // ====================================
+
       _clearSearch();
+
       _clearSelection();
 
+      // ====================================
+      // MUAT DOKUMEN BARU
+      // ====================================
+
       setState(() {
-        _pdfFile = file;
-        _fileName = selected.name;
+        _pdfFile = File(document.path);
+
+        _fileName = document.name;
 
         _page = 1;
         _totalPages = 0;
 
         _zoom = 1.0;
 
+        _searchOpen = false;
+
+        _speaking = false;
+
+        _documentVersion++;
+
         _loading = true;
+
         _error = null;
       });
-    } catch (_) {
-      _showMessage('Gagal membuka dokumen PDF.');
+    } on FormatException catch (error) {
+      debugPrint(
+        'Format PDF tidak valid: $error',
+      );
+
+      _showMessage(
+        'File bukan dokumen PDF yang valid.',
+      );
+    } on ArgumentError catch (error) {
+      debugPrint(
+        'Informasi dokumen tidak valid: $error',
+      );
+
+      _showMessage(
+        'Informasi dokumen PDF tidak valid.',
+      );
+    } on StateError catch (error) {
+      debugPrint(
+        'Dokumen tidak tersedia: $error',
+      );
+
+      _showMessage(
+        'Dokumen PDF tidak tersedia, '
+        'kosong, atau tidak dapat disalin.',
+      );
+    } catch (error) {
+      debugPrint(
+        'Gagal membuka dokumen PDF: $error',
+      );
+
+      _showMessage(
+        'Gagal membuka dokumen PDF.',
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -229,6 +446,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       _page = _pdfController.pageNumber > 0 ? _pdfController.pageNumber : 1;
 
       _loading = false;
+
       _error = null;
     });
   }
@@ -244,9 +462,13 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
     setState(() {
       _loading = false;
+
       _error = 'Dokumen PDF tidak dapat dibuka.';
+
       _totalPages = 0;
+
       _selectedText = '';
+
       _selectedRegion = null;
     });
   }
@@ -322,12 +544,18 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   }
 
   void _clearSelection() {
-    _pdfController.clearSelection();
+    // Controller hanya digunakan jika
+    // terdapat dokumen yang sudah dimuat.
+
+    if (_pdfFile != null && !_loading && _error == null && _totalPages > 0) {
+      _pdfController.clearSelection();
+    }
 
     if (!mounted) return;
 
     setState(() {
       _selectedText = '';
+
       _selectedRegion = null;
     });
   }
@@ -372,14 +600,18 @@ class _S07PdfReaderState extends State<S07PdfReader> {
     if (text.isEmpty) return;
 
     await Clipboard.setData(
-      ClipboardData(text: text),
+      ClipboardData(
+        text: text,
+      ),
     );
 
     if (!mounted) return;
 
     _clearSelection();
 
-    _showMessage('Teks berhasil disalin.');
+    _showMessage(
+      'Teks berhasil disalin.',
+    );
   }
 
   // ========================================
@@ -440,7 +672,11 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: () {
+                  Navigator.pop(
+                    dialogContext,
+                  );
+                },
                 child: const Text('Batal'),
               ),
               ElevatedButton(
@@ -549,6 +785,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       );
 
       await _tts.setPitch(1.0);
+
       await _tts.setVolume(1.0);
 
       await _tts.awaitSpeakCompletion(true);
@@ -557,7 +794,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
       await _tts.speak(text);
     } catch (_) {
-      _showMessage('Audio gagal diputar.');
+      _showMessage(
+        'Audio gagal diputar.',
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -585,6 +824,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
     );
 
     _searchResult?.clear();
+
     _searchResult = null;
 
     final value = query.trim();
@@ -760,6 +1000,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Menu PDF',
+                  enabled: !_picking && !_loading,
                   color: colors.surface,
                   icon: Icon(
                     Icons.more_vert_rounded,
@@ -787,20 +1028,28 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                   itemBuilder: (_) => [
                     const PopupMenuItem(
                       value: 'open',
-                      child: Text('Buka PDF lain'),
+                      child: Text(
+                        'Buka PDF lain',
+                      ),
                     ),
                     if (_documentReady) ...[
                       const PopupMenuItem(
                         value: 'zoom',
-                        child: Text('Reset zoom'),
+                        child: Text(
+                          'Reset zoom',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'first',
-                        child: Text('Halaman pertama'),
+                        child: Text(
+                          'Halaman pertama',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'last',
-                        child: Text('Halaman terakhir'),
+                        child: Text(
+                          'Halaman terakhir',
+                        ),
                       ),
                     ],
                   ],
@@ -1042,6 +1291,34 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   }
 
   // ========================================
+  // PDF LOADING STATE
+  //
+  // Digunakan ketika dokumen sedang
+  // disalin atau dimuat dari riwayat.
+  // ========================================
+
+  Widget _buildLoadingState() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularProgressIndicator(
+            color: colors.primary,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Membaca dokumen PDF...',
+            style: TextStyle(
+              color: colors.muted,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ========================================
   // PDF EMPTY / ERROR STATE
   // ========================================
 
@@ -1090,7 +1367,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             ),
             const SizedBox(height: 25),
             ElevatedButton.icon(
-              onPressed: _picking ? null : _pickPdf,
+              onPressed: _picking || _loading ? null : _pickPdf,
               icon: const Icon(
                 Icons.folder_open_rounded,
               ),
@@ -1120,6 +1397,14 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Widget _buildPdfViewer() {
+    // ======================================
+    // LOADING DOKUMEN AWAL
+    // ======================================
+
+    if (_pdfFile == null && _loading) {
+      return _buildLoadingState();
+    }
+
     if (_pdfFile == null || _error != null) {
       return _buildEmptyState();
     }
@@ -1155,6 +1440,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 ),
                 child: Container(
                   clipBehavior: Clip.antiAlias,
+
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(10),
@@ -1168,9 +1454,23 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                       ),
                     ],
                   ),
+
+                  // ==================================
+                  // REAL PDF DOCUMENT VIEWER
+                  //
+                  // Menggunakan salinan PDF internal.
+                  //
+                  // Key berubah setiap kali dokumen
+                  // dimuat, termasuk ketika dokumen
+                  // yang sama dipilih kembali.
+                  // ==================================
+
                   child: SfPdfViewer.file(
                     _pdfFile!,
-                    key: ValueKey(_pdfFile!.path),
+                    key: ValueKey(
+                      '${_pdfFile!.path}'
+                      '_$_documentVersion',
+                    ),
                     controller: _pdfController,
                     enableTextSelection: true,
                     enableDoubleTapZooming: true,
@@ -1190,6 +1490,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                         _page = details.newPageNumber;
 
                         _selectedText = '';
+
                         _selectedRegion = null;
                       });
                     },
@@ -1204,36 +1505,34 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 ),
               ),
             ),
-            if (_loading)
+
+            // ==================================
+            // LOADING PDF
+            // ==================================
+
+            if (_loading || _picking)
               Positioned.fill(
                 child: Container(
                   color: colors.surface,
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(
-                          color: colors.primary,
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'Membaca dokumen PDF...',
-                          style: TextStyle(
-                            color: colors.muted,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  child: _buildLoadingState(),
                 ),
               ),
+
+            // ==================================
+            // ZOOM CONTROL
+            // ==================================
+
             if (_documentReady)
               Positioned(
                 right: 27,
                 bottom: 18,
                 child: _buildZoomControl(),
               ),
+
+            // ==================================
+            // FLOATING SELECTION TOOLBAR
+            // ==================================
+
             if (_documentReady && _hasSelection)
               Positioned(
                 left: 6,
@@ -1372,7 +1671,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
           boxShadow: enabled
               ? [
                   BoxShadow(
-                    color: colors.brandPrimary.withValues(alpha: 0.22),
+                    color: colors.brandPrimary.withValues(
+                      alpha: 0.22,
+                    ),
                     blurRadius: 18,
                     offset: const Offset(0, 8),
                   ),
@@ -1556,7 +1857,10 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
                 if (!context.mounted) return;
 
-                openTab(context, index);
+                openTab(
+                  context,
+                  index,
+                );
               },
             ),
     );

@@ -1,3 +1,4 @@
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -23,10 +24,12 @@ class S06ImportDocument extends StatefulWidget {
   const S06ImportDocument({super.key});
 
   @override
-  State<S06ImportDocument> createState() => _S06ImportDocumentState();
+  State<S06ImportDocument> createState() =>
+      _S06ImportDocumentState();
 }
 
-class _S06ImportDocumentState extends State<S06ImportDocument> {
+class _S06ImportDocumentState
+    extends State<S06ImportDocument> {
   // ==========================================
   // WARNA DARI TEMA TERPUSAT
   // ==========================================
@@ -367,12 +370,15 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
   @override
   Widget build(BuildContext context) {
-    final embedded = MainTabShell.isEmbedded(context);
+    final embedded =
+        MainTabShell.isEmbedded(context);
 
     return PopScope(
       canPop: !_busy,
+
       child: Scaffold(
         backgroundColor: colors.background,
+
         body: SafeArea(
           child: Column(
             children: [
@@ -382,16 +388,23 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     constraints: const BoxConstraints(
                       maxWidth: 500,
                     ),
+
                     child: SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(
+                      physics:
+                          const BouncingScrollPhysics(),
+
+                      padding:
+                          const EdgeInsets.fromLTRB(
                         24,
                         26,
                         24,
                         28,
                       ),
+
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment:
+                            CrossAxisAlignment.start,
+
                         children: [
                           // ==========================
                           // HEADER
@@ -413,11 +426,17 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
                           if (_busy) ...[
                             const SizedBox(height: 16),
+
                             ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius:
+                                  BorderRadius.circular(10),
+
                               child: LinearProgressIndicator(
                                 color: colors.primary,
-                                backgroundColor: colors.selected,
+
+                                backgroundColor:
+                                    colors.selected,
+
                                 minHeight: 5,
                               ),
                             ),
@@ -439,6 +458,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
                           Text(
                             'File terakhir',
+
                             style: TextStyle(
                               color: colors.ink,
                               fontSize: 19,
@@ -464,7 +484,8 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
               // NAVIGASI BAWAH
               // ==============================
 
-              if (!embedded) _buildBottomNavigation(),
+              if (!embedded)
+                _buildBottomNavigation(),
             ],
           ),
         ),
@@ -481,42 +502,57 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       children: [
         Material(
           color: colors.surface,
+
           shape: CircleBorder(
             side: BorderSide(
               color: colors.border,
               width: 1.5,
             ),
           ),
+
           child: InkWell(
             customBorder: const CircleBorder(),
+
             onTap: _busy ? null : _goBack,
+
             child: SizedBox(
               height: 48,
               width: 48,
+
               child: Icon(
                 Icons.arrow_back_rounded,
+
                 color: colors.ink,
+
                 size: 22,
               ),
             ),
           ),
         ),
+
         const SizedBox(width: 15),
+
         Expanded(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment:
+                CrossAxisAlignment.start,
+
             children: [
               Text(
                 'Import PDF',
+
                 style: TextStyle(
                   color: colors.ink,
                   fontSize: 27,
                   fontWeight: FontWeight.w700,
                 ),
               ),
+
               const SizedBox(height: 4),
+
               Text(
                 'Baca dan terjemahkan dokumen',
+
                 style: TextStyle(
                   color: colors.muted,
                   fontSize: 13,
@@ -543,29 +579,41 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   Widget _buildUploadArea() {
     return Semantics(
       button: true,
+
       enabled: !_busy,
+
       label: 'Pilih dokumen PDF dari perangkat',
+
       child: Material(
         color: colors.selected,
+
         borderRadius: BorderRadius.circular(30),
+
         child: InkWell(
           onTap: _busy ? null : _importPdf,
+
           borderRadius: BorderRadius.circular(30),
+
           child: CustomPaint(
             foregroundPainter: _DashedBorderPainter(
               color: colors.primary.withValues(
                 alpha: 0.55,
               ),
             ),
+
             child: SizedBox(
               width: double.infinity,
+
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 28,
                 ),
+
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisAlignment:
+                      MainAxisAlignment.center,
+
                   children: [
                     // ==========================
                     // IKON UPLOAD PDF
@@ -574,23 +622,31 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     Container(
                       width: 75,
                       height: 75,
+
                       decoration: BoxDecoration(
                         color: colors.brandPrimary,
-                        borderRadius: BorderRadius.circular(24),
+
+                        borderRadius:
+                            BorderRadius.circular(24),
                       ),
+
                       child: Center(
                         child: _busy
                             ? SizedBox(
                                 width: 28,
                                 height: 28,
-                                child: CircularProgressIndicator(
+
+                                child:
+                                    CircularProgressIndicator(
                                   color: colors.white,
                                   strokeWidth: 2.5,
                                 ),
                               )
                             : Icon(
                                 Icons.upload_file_rounded,
+
                                 color: colors.white,
+
                                 size: 34,
                               ),
                       ),
@@ -603,8 +659,12 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     // ==========================
 
                     Text(
-                      _busy ? 'Membuka dokumen...' : 'Pilih dokumen PDF',
+                      _busy
+                          ? 'Membuka dokumen...'
+                          : 'Pilih dokumen PDF',
+
                       textAlign: TextAlign.center,
+
                       style: TextStyle(
                         color: colors.ink,
                         fontSize: 19,
@@ -620,7 +680,9 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
                     Text(
                       'Format yang didukung: .pdf',
+
                       textAlign: TextAlign.center,
+
                       style: TextStyle(
                         color: colors.muted,
                         fontSize: 14,
@@ -634,26 +696,42 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     // ==========================
 
                     Container(
-                      padding: const EdgeInsets.symmetric(
+                      padding:
+                          const EdgeInsets.symmetric(
                         horizontal: 18,
                         vertical: 10,
                       ),
+
                       decoration: BoxDecoration(
-                        gradient: _busy ? null : colors.primaryGradient,
-                        color: _busy ? colors.disabled : null,
-                        borderRadius: BorderRadius.circular(25),
+                        gradient: _busy
+                            ? null
+                            : colors.primaryGradient,
+
+                        color: _busy
+                            ? colors.disabled
+                            : null,
+
+                        borderRadius:
+                            BorderRadius.circular(25),
                       ),
+
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
+
                         children: [
                           Icon(
                             Icons.folder_open_rounded,
+
                             color: colors.white,
+
                             size: 19,
                           ),
+
                           const SizedBox(width: 8),
+
                           Text(
                             'Pilih file PDF',
+
                             style: TextStyle(
                               color: colors.white,
                               fontSize: 13,
@@ -682,48 +760,67 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   Widget _buildTip() {
     return Container(
       width: double.infinity,
+
       padding: const EdgeInsets.all(19),
+
       decoration: BoxDecoration(
         color: colors.selected,
+
         borderRadius: BorderRadius.circular(22),
       ),
+
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
+
         children: [
           Icon(
             Icons.info_outline_rounded,
+
             color: colors.primary,
+
             size: 22,
           ),
+
           const SizedBox(width: 15),
+
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment:
+                  CrossAxisAlignment.start,
+
               children: [
                 Text(
                   'Tips memilih dokumen',
+
                   style: TextStyle(
                     color: colors.primary,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+
                 const SizedBox(height: 7),
+
                 Text(
                   'Gunakan PDF yang memiliki teks '
                   'yang dapat diseleksi untuk '
                   'menggunakan fitur pemilihan teks.',
+
                   style: TextStyle(
                     color: colors.ink,
                     fontSize: 13,
                     height: 1.5,
                   ),
                 ),
+
                 const SizedBox(height: 7),
+
                 Text(
                   'PDF hasil scan dapat dibaca, '
                   'tetapi pemilihan teks memerlukan '
                   'OCR yang belum tersedia.',
+
                   style: TextStyle(
                     color: colors.muted,
                     fontSize: 12,
@@ -755,23 +852,33 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
         horizontal: 20,
         vertical: 4,
       ),
+
       decoration: BoxDecoration(
         color: colors.surface,
+
         border: Border.all(
           color: colors.border,
           width: 1.3,
         ),
+
         borderRadius: BorderRadius.circular(22),
       ),
+
       child: Column(
         children: [
-          for (int index = 0; index < _recentFiles.length; index++) ...[
+          for (
+            int index = 0;
+            index < _recentFiles.length;
+            index++
+          ) ...[
             _recentFile(
               document: _recentFiles[index],
             ),
+
             if (index < _recentFiles.length - 1)
               Divider(
                 height: 1,
+
                 color: colors.border,
               ),
           ],
@@ -787,48 +894,67 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   Widget _buildEmptyRecentFiles() {
     return Container(
       width: double.infinity,
+
       padding: const EdgeInsets.symmetric(
         horizontal: 22,
         vertical: 26,
       ),
+
       decoration: BoxDecoration(
         color: colors.surface,
+
         border: Border.all(
           color: colors.border,
           width: 1.3,
         ),
+
         borderRadius: BorderRadius.circular(22),
       ),
+
       child: Column(
         children: [
           Container(
             width: 56,
             height: 56,
+
             decoration: BoxDecoration(
               color: colors.selected,
-              borderRadius: BorderRadius.circular(18),
+
+              borderRadius:
+                  BorderRadius.circular(18),
             ),
+
             child: Icon(
               Icons.folder_open_rounded,
+
               color: colors.primary,
+
               size: 29,
             ),
           ),
+
           const SizedBox(height: 14),
+
           Text(
             'Belum ada dokumen',
+
             textAlign: TextAlign.center,
+
             style: TextStyle(
               color: colors.ink,
               fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
           ),
+
           const SizedBox(height: 6),
+
           Text(
             'Dokumen PDF yang kamu pilih '
             'akan muncul di sini.',
+
             textAlign: TextAlign.center,
+
             style: TextStyle(
               color: colors.muted,
               fontSize: 12,
@@ -849,13 +975,19 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   }) {
     return Material(
       color: colors.transparent,
+
       child: InkWell(
-        onTap: _busy ? null : () => _openRecentPdf(document),
+        onTap: _busy
+            ? null
+            : () => _openRecentPdf(document),
+
         borderRadius: BorderRadius.circular(12),
+
         child: Padding(
           padding: const EdgeInsets.symmetric(
             vertical: 16,
           ),
+
           child: Row(
             children: [
               // ==============================
@@ -865,13 +997,19 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
               Container(
                 width: 45,
                 height: 45,
+
                 decoration: BoxDecoration(
                   color: colors.errorBackground,
-                  borderRadius: BorderRadius.circular(14),
+
+                  borderRadius:
+                      BorderRadius.circular(14),
                 ),
+
                 child: Icon(
                   Icons.picture_as_pdf_outlined,
+
                   color: colors.error,
+
                   size: 24,
                 ),
               ),
@@ -884,21 +1022,30 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
               Expanded(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment:
+                      CrossAxisAlignment.start,
+
                   children: [
                     Text(
                       document.name,
+
                       maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+
+                      overflow:
+                          TextOverflow.ellipsis,
+
                       style: TextStyle(
                         color: colors.ink,
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+
                     const SizedBox(height: 5),
+
                     Text(
                       'PDF · ${_formatFileSize(document.size)}',
+
                       style: TextStyle(
                         color: colors.muted,
                         fontSize: 13,
@@ -912,7 +1059,9 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
               Icon(
                 Icons.chevron_right_rounded,
+
                 color: colors.muted,
+
                 size: 22,
               ),
             ],
@@ -948,30 +1097,40 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
+
         border: Border(
           top: BorderSide(
             color: colors.border,
           ),
         ),
       ),
+
       padding: const EdgeInsets.fromLTRB(
         12,
         8,
         12,
         8,
       ),
+
       child: Row(
         children: List.generate(
           labels.length,
+
           (index) {
             final selected = index == 1;
 
             return Expanded(
               child: InkWell(
-                onTap: _busy ? null : () => openTab(context, index),
-                borderRadius: BorderRadius.circular(15),
+                onTap: _busy
+                    ? null
+                    : () => openTab(context, index),
+
+                borderRadius:
+                    BorderRadius.circular(15),
+
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+
                   children: [
                     // ==========================
                     // IKON NAVIGASI
@@ -980,13 +1139,23 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     Container(
                       width: 49,
                       height: 35,
+
                       decoration: BoxDecoration(
-                        color: selected ? colors.selected : colors.transparent,
-                        borderRadius: BorderRadius.circular(22),
+                        color: selected
+                            ? colors.selected
+                            : colors.transparent,
+
+                        borderRadius:
+                            BorderRadius.circular(22),
                       ),
+
                       child: Icon(
                         icons[index],
-                        color: selected ? colors.primary : colors.inactive,
+
+                        color: selected
+                            ? colors.primary
+                            : colors.inactive,
+
                         size: 22,
                       ),
                     ),
@@ -999,13 +1168,20 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
                     FittedBox(
                       fit: BoxFit.scaleDown,
+
                       child: Text(
                         labels[index],
+
                         style: TextStyle(
-                          color: selected ? colors.primary : colors.muted,
+                          color: selected
+                              ? colors.primary
+                              : colors.muted,
+
                           fontSize: 11,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
+
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                         ),
                       ),
                     ),
@@ -1066,6 +1242,7 @@ class _DashedBorderPainter extends CustomPainter {
             size.width - 2,
             size.height - 2,
           ),
+
           const Radius.circular(29),
         ),
       );
@@ -1074,10 +1251,13 @@ class _DashedBorderPainter extends CustomPainter {
       double distance = 0;
 
       while (distance < metric.length) {
-        final end = distance + 6 < metric.length ? distance + 6 : metric.length;
+        final end = distance + 6 < metric.length
+            ? distance + 6
+            : metric.length;
 
         canvas.drawPath(
           metric.extractPath(distance, end),
+
           paint,
         );
 
