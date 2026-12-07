@@ -41,20 +41,17 @@ class LastSeenApp extends StatelessWidget {
           // ==================================
           // GLOBAL APPLICATION THEME
           // ==================================
-
           theme: AppTheme.light,
 
           darkTheme: AppTheme.dark,
 
           // Mengikuti pilihan tema pengguna
           // yang tersimpan di SettingsStore.
-
           themeMode: settings.materialThemeMode,
 
           // ==================================
           // THEME ANIMATION
           // ==================================
-
           themeAnimationDuration: AppTheme.animationDuration,
 
           themeAnimationCurve: AppTheme.animationCurve,
@@ -62,7 +59,6 @@ class LastSeenApp extends StatelessWidget {
           // ==================================
           // HALAMAN AWAL
           // ==================================
-
           home: const S01Onboarding(),
         );
       },

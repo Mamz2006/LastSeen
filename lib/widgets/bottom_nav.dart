@@ -6,8 +6,17 @@ import '../theme/theme_extensions.dart';
 // ==========================================
 // BOTTOM NAVIGATION LASTSEEN
 // ==========================================
+//
 // Menggunakan sistem tema terpusat.
 // Mendukung Light Mode dan Dark Mode.
+//
+// PENYEMPURNAAN:
+// - Sinkronisasi antrean navigasi MainTabShell.
+// - Mendukung pembatalan antrean tab.
+// - Mencegah navigasi ulang pada halaman mandiri.
+// - Mendukung aksesibilitas status menu aktif.
+// - Mempertahankan desain dan animasi asli.
+//
 // ==========================================
 
 class BottomNav extends StatelessWidget {
@@ -39,6 +48,48 @@ class BottomNav extends StatelessWidget {
     'Library',
     'Settings',
   ];
+
+  // ==========================================
+  // PENANGANAN SENTUHAN TAB
+  // ==========================================
+  //
+  // Pada MainTabShell:
+  // Semua pilihan tab diteruskan, termasuk
+  // ketika pengguna menekan tab aktif.
+  //
+  // Hal ini diperlukan untuk membatalkan
+  // antrean navigasi yang sedang berlangsung.
+  //
+  // Pada halaman mandiri:
+  // Tab aktif tidak membuka ulang halaman.
+  // ==========================================
+
+  void _handleTap(BuildContext context, int index) {
+    if (!context.mounted) return;
+
+    if (index < 0 || index >= labels.length) {
+      return;
+    }
+
+    final shell = context.findAncestorStateOfType<MainTabShellState>();
+
+    final isMainNavigation = shell != null && shell.mounted;
+
+    // PADA HALAMAN MANDIRI:
+    // JANGAN MEMBUKA ULANG TAB YANG SAMA.
+
+    if (!isMainNavigation && index == currentIndex) {
+      return;
+    }
+
+    // PADA MAIN TAB SHELL:
+    // TERUSKAN PILIHAN KE goToTab().
+    //
+    // Validasi dan antrean perpindahan
+    // sudah ditangani oleh nav.dart.
+
+    onChanged(index);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -79,12 +130,7 @@ class BottomNav extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         color: barBg,
-        border: Border(
-          top: BorderSide(
-            color: barBorder,
-            width: 1,
-          ),
-        ),
+        border: Border(top: BorderSide(color: barBorder, width: 1)),
       ),
 
       // ======================================
@@ -97,69 +143,69 @@ class BottomNav extends StatelessWidget {
       // Menyesuaikan jarak aman secara otomatis
       // pada perangkat Android maupun iOS.
       // ======================================
-
       child: SafeArea(
         top: false,
         bottom: true,
         left: true,
         right: true,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            8,
-            8,
-            8,
-            8,
-          ),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
           child: Row(
-            children: List.generate(
-              labels.length,
-              (index) {
-                final bool isActive = currentIndex == index;
+            children: List.generate(labels.length, (index) {
+              final bool isActive = currentIndex == index;
 
-                return Expanded(
+              return Expanded(
+                // ==========================
+                // AKSESIBILITAS NAVIGASI
+                // ==========================
+                //
+                // Membantu screen reader
+                // mengenali nama menu dan
+                // status tab yang aktif.
+                // ==========================
+
+                child: Semantics(
+                  button: true,
+                  selected: isActive,
+                  label: labels[index],
+                  onTap: () => _handleTap(context, index),
+                  excludeSemantics: true,
+
                   child: InkWell(
                     borderRadius: BorderRadius.circular(18),
 
-                    // ==========================
+                    // ======================
                     // PINDAH HALAMAN
-                    // ==========================
-
-                    onTap: () {
-                      if (index != currentIndex) {
-                        onChanged(index);
-                      }
-                    },
+                    // ======================
+                    //
+                    // Sinkron dengan sistem
+                    // antrean pada nav.dart.
+                    // ======================
+                    onTap: () => _handleTap(context, index),
 
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 3,
-                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          // ======================
-                          // IKON + INDIKATOR AKTIF
-                          // ======================
+                          // ==================
+                          // IKON + INDIKATOR
+                          // AKTIF
+                          // ==================
 
                           AnimatedContainer(
-                            duration: const Duration(
-                              milliseconds: 260,
-                            ),
+                            duration: const Duration(milliseconds: 260),
                             curve: Curves.easeInOutCubic,
                             width: isActive ? 56 : 48,
                             height: 35,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: isActive ? activeBg : colors.transparent,
-                              borderRadius: BorderRadius.circular(
-                                22,
-                              ),
+                              borderRadius: BorderRadius.circular(22),
                             ),
                             child: AnimatedScale(
                               scale: isActive ? 1.08 : 1.0,
-                              duration: const Duration(
-                                milliseconds: 260,
-                              ),
+                              duration: const Duration(milliseconds: 260),
                               curve: Curves.easeInOutCubic,
                               child: Icon(
                                 icons[index],
@@ -171,20 +217,18 @@ class BottomNav extends StatelessWidget {
 
                           const SizedBox(height: 5),
 
-                          // ======================
+                          // ==================
                           // LABEL MENU
-                          // ======================
-
+                          // ==================
                           AnimatedDefaultTextStyle(
-                            duration: const Duration(
-                              milliseconds: 260,
-                            ),
+                            duration: const Duration(milliseconds: 260),
                             curve: Curves.easeInOutCubic,
                             style: TextStyle(
                               color: isActive ? activeFg : inactiveFg,
                               fontSize: 11,
-                              fontWeight:
-                                  isActive ? FontWeight.w700 : FontWeight.w500,
+                              fontWeight: isActive
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
                             ),
                             child: Text(
                               labels[index],
@@ -197,9 +241,9 @@ class BottomNav extends StatelessWidget {
                       ),
                     ),
                   ),
-                );
-              },
-            ),
+                ),
+              );
+            }),
           ),
         ),
       ),
