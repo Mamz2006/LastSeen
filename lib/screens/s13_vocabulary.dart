@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,8 @@ import '../nav.dart';
 // LASTSEEN - VOCABULARY LIBRARY
 // CENTRALIZED LIGHT & DARK THEME
 // EMPTY STATE - NO DUMMY DATA
+// REVIEW: Inggris dan Indonesia langsung tampil.
+// Audio terpisah, target harian, dan pengamanan operasi async.
 // ==========================================
 
 class S13Vocabulary extends StatefulWidget {
@@ -39,51 +42,37 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ==========================================
 
   TextStyle get pageTitleStyle => TextStyle(
-        color: colors.ink,
-        fontSize: 27,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.9,
-        height: 1.15,
-      );
+    color: colors.ink,
+    fontSize: 27,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.9,
+    height: 1.15,
+  );
 
-  TextStyle get pageSubtitleStyle => TextStyle(
-        color: colors.muted,
-        fontSize: 13,
-        height: 1.4,
-      );
+  TextStyle get pageSubtitleStyle =>
+      TextStyle(color: colors.muted, fontSize: 13, height: 1.4);
 
-  TextStyle get sectionTitleStyle => TextStyle(
-        color: colors.ink,
-        fontSize: 16,
-        fontWeight: FontWeight.w800,
-      );
+  TextStyle get sectionTitleStyle =>
+      TextStyle(color: colors.ink, fontSize: 16, fontWeight: FontWeight.w800);
 
   TextStyle get vocabularyTitleStyle => TextStyle(
-        color: colors.ink,
-        fontSize: 15,
-        fontWeight: FontWeight.w800,
-        height: 1.25,
-      );
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: FontWeight.w800,
+    height: 1.25,
+  );
 
-  TextStyle get vocabularySubtitleStyle => TextStyle(
-        color: colors.muted,
-        fontSize: 13,
-        height: 1.4,
-      );
+  TextStyle get vocabularySubtitleStyle =>
+      TextStyle(color: colors.muted, fontSize: 13, height: 1.4);
 
-  TextStyle get buttonTextStyle => TextStyle(
-        color: colors.white,
-        fontSize: 14,
-        fontWeight: FontWeight.w800,
-      );
+  TextStyle get buttonTextStyle =>
+      TextStyle(color: colors.white, fontSize: 14, fontWeight: FontWeight.w800);
 
   // ==========================================
   // CONTROLLER
   // ==========================================
 
-  final PageController _pageController = PageController(
-    viewportFraction: 0.91,
-  );
+  final PageController _pageController = PageController(viewportFraction: 0.91);
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -96,8 +85,6 @@ class _S13VocabularyState extends State<S13Vocabulary>
   int filterIndex = 0;
   int cardIndex = 0;
 
-  bool showFront = true;
-
   bool _searchOpen = false;
   bool _loading = true;
   bool _speaking = false;
@@ -108,6 +95,86 @@ class _S13VocabularyState extends State<S13Vocabulary>
   bool _loadFailed = false;
   bool _tabVisible = false;
   bool _mutating = false;
+  bool _modalOpen = false;
+  bool _navigationBusy = false;
+  bool _appActive = true;
+  int _speechGeneration = 0;
+  String? _speechText;
+  String? _speechLanguage;
+  Future<void> _audioQueue = Future<void>.value();
+
+  bool get _pageActive =>
+      mounted &&
+      _tabVisible &&
+      _appActive &&
+      ModalRoute.of(context)?.isCurrent != false;
+
+  bool get _busy => _modalOpen || _mutating || _reviewing || _navigationBusy;
+
+  bool _canSpeak(BuildContext? owner) {
+    if (!mounted ||
+        !_tabVisible ||
+        !_appActive ||
+        _navigationBusy ||
+        _reviewing ||
+        _loading ||
+        _loadFailed)
+      return false;
+    if (owner != null) {
+      return owner.mounted && ModalRoute.of(owner)?.isCurrent == true;
+    }
+    return !_modalOpen && _pageActive;
+  }
+
+  Future<void> _queueAudio(Future<void> Function() operation) {
+    final result = _audioQueue.then<void>((_) => operation());
+    _audioQueue = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return result;
+  }
+
+  Future<void> _stopSpeaking() async {
+    _speechGeneration++;
+    if (mounted && _speaking) {
+      setState(() {
+        _speaking = false;
+        _speechText = null;
+        _speechLanguage = null;
+      });
+    }
+    try {
+      await _queueAudio(() async {
+        await _flutterTts.stop();
+      });
+    } catch (error) {
+      debugPrint('Gagal menghentikan audio: $error');
+    }
+  }
+
+  // Modal dikunci sebelum await, termasuk ketika audio dihentikan.
+  Future<T?> _withModal<T>(Future<T?> Function() open) async {
+    if (_busy || !_pageActive || _loading || _loadFailed) return null;
+    setState(() {
+      _modalOpen = true;
+    });
+    try {
+      await _stopSpeaking();
+      if (!mounted || !_pageActive) return null;
+      return await open();
+    } catch (error) {
+      debugPrint('Gagal membuka dialog Library: $error');
+      _showMessage('Dialog belum dapat dibuka.');
+      return null;
+    } finally {
+      await _stopSpeaking();
+      if (mounted)
+        setState(() {
+          _modalOpen = false;
+        });
+    }
+  }
 
   int _loadGeneration = 0;
 
@@ -143,10 +210,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
   }
 
   int get _estimatedReviewMinutes {
-    return math.max(
-      1,
-      (_practiceCount * 15 / 60).ceil(),
-    );
+    return math.max(1, (_practiceCount * 15 / 60).ceil());
   }
 
   // ==========================================
@@ -165,10 +229,13 @@ class _S13VocabularyState extends State<S13Vocabulary>
         matchesFilter = word.status == VocabStatus.mastered;
       }
 
-      final matchesSearch = query.isEmpty ||
+      final matchesSearch =
+          query.isEmpty ||
           word.english.toLowerCase().contains(query) ||
           word.indonesia.toLowerCase().contains(query) ||
-          word.example.toLowerCase().contains(query);
+          word.example.toLowerCase().contains(query) ||
+          word.exampleIndonesia.toLowerCase().contains(query) ||
+          word.wordType.toLowerCase().contains(query);
 
       return matchesFilter && matchesSearch;
     }).toList();
@@ -183,6 +250,8 @@ class _S13VocabularyState extends State<S13Vocabulary>
     super.initState();
 
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
 
     LearningStore.changes.addListener(_onWordsChanged);
 
@@ -210,17 +279,17 @@ class _S13VocabularyState extends State<S13Vocabulary>
         }
       });
     } else {
-      _flutterTts.stop();
+      unawaited(_stopSpeaking());
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _loadVocabulary();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      _flutterTts.stop();
+    _appActive = state == AppLifecycleState.resumed;
+    if (_appActive) {
+      unawaited(_loadVocabulary());
+    } else {
+      unawaited(_stopSpeaking());
     }
   }
 
@@ -232,7 +301,15 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
     _pageController.dispose();
     _searchController.dispose();
-    _flutterTts.stop();
+    _loadGeneration++;
+    _speechGeneration++;
+    unawaited(
+      _queueAudio(() async {
+        try {
+          await _flutterTts.stop();
+        } catch (_) {}
+      }),
+    );
 
     super.dispose();
   }
@@ -241,9 +318,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // MEMUAT KOSAKATA
   // ==========================================
 
-  Future<void> _loadVocabulary({
-    bool autoPlay = false,
-  }) async {
+  Future<void> _loadVocabulary({bool autoPlay = false}) async {
     final generation = ++_loadGeneration;
 
     try {
@@ -253,15 +328,16 @@ class _S13VocabularyState extends State<S13Vocabulary>
         return;
       }
 
+      final previous = _vocab.isNotEmpty && cardIndex < _vocab.length
+          ? _vocab[cardIndex]
+          : null;
       final oldId = _vocab.isNotEmpty && cardIndex < _vocab.length
           ? _vocab[cardIndex].id
           : null;
 
       final restored = words.map(VocabCard.fromStudyWord).toList();
 
-      final nextIndex = restored.indexWhere(
-        (word) => word.id == oldId,
-      );
+      final nextIndex = restored.indexWhere((word) => word.id == oldId);
 
       setState(() {
         _vocab
@@ -270,11 +346,16 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
         cardIndex = nextIndex >= 0 ? nextIndex : 0;
 
-        if (nextIndex < 0) showFront = true;
-
         _loading = false;
         _loadFailed = false;
       });
+
+      final current = _vocab.isEmpty ? null : _vocab[cardIndex];
+      if (previous?.id != current?.id ||
+          previous?.english != current?.english ||
+          previous?.indonesia != current?.indonesia) {
+        unawaited(_stopSpeaking());
+      }
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || generation != _loadGeneration) {
@@ -301,7 +382,8 @@ class _S13VocabularyState extends State<S13Vocabulary>
         _loadFailed = true;
       });
 
-      _showMessage('Data kosakata belum berhasil dimuat.');
+      unawaited(_stopSpeaking());
+      if (_pageActive) _showMessage('Data kosakata belum berhasil dimuat.');
     }
   }
 
@@ -310,24 +392,14 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ==========================================
 
   void _autoSpeakCurrent() {
-    if (!mounted ||
-        !_tabVisible ||
-        _reviewing ||
-        _loading ||
-        _loadFailed ||
+    if (!_canSpeak(null) ||
+        _busy ||
         _vocab.isEmpty ||
         cardIndex >= _vocab.length ||
-        !SettingsStore.notifier.value.autoPlayAudio ||
-        ModalRoute.of(context)?.isCurrent == false) {
+        !SettingsStore.notifier.value.autoPlayAudio)
       return;
-    }
-
     final word = _vocab[cardIndex];
-
-    _speak(
-      showFront ? word.english : word.indonesia,
-      language: showFront ? 'en-US' : 'id-ID',
-    );
+    unawaited(_speak(word.english, automatic: true));
   }
 
   // ==========================================
@@ -340,10 +412,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          behavior: SnackBarBehavior.floating,
-        ),
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
       );
   }
 
@@ -372,53 +441,79 @@ class _S13VocabularyState extends State<S13Vocabulary>
   Future<void> _speak(
     String text, {
     String language = 'en-US',
+    BuildContext? owner,
+    bool automatic = false,
   }) async {
-    if (_speaking || text.trim().isEmpty) {
+    text = text.trim();
+    if (!_canSpeak(owner) || text.isEmpty) return;
+    if (_speaking && _speechText == text && _speechLanguage == language) {
+      if (!automatic) await _stopSpeaking();
       return;
     }
-
+    final generation = ++_speechGeneration;
     setState(() {
       _speaking = true;
+      _speechText = text;
+      _speechLanguage = language;
     });
-
-    try {
-      await _flutterTts.stop();
-
-      final available = await _flutterTts.isLanguageAvailable(
-        language,
-      );
-
-      if (!mounted) return;
-
-      if (available != true) {
-        _showMessage(
-          'Bahasa pelafalan belum tersedia di perangkat.',
-        );
-
-        return;
-      }
-
-      await _flutterTts.setLanguage(language);
-
-      await _flutterTts.setSpeechRate(
-        SettingsStore.notifier.value.ttsSpeechRate,
-      );
-
-      await _flutterTts.setPitch(1.0);
-      await _flutterTts.setVolume(1.0);
-      await _flutterTts.awaitSpeakCompletion(true);
-
-      if (!mounted) return;
-
-      await _flutterTts.speak(text);
-    } catch (_) {
-      _showMessage('Pelafalan tidak dapat diputar.');
-    } finally {
-      if (mounted) {
+    bool current() =>
+        generation == _speechGeneration &&
+        _canSpeak(owner) &&
+        (!automatic || SettingsStore.notifier.value.autoPlayAudio);
+    bool started = false;
+    void finish() {
+      if (mounted && generation == _speechGeneration) {
         setState(() {
           _speaking = false;
+          _speechText = null;
+          _speechLanguage = null;
         });
       }
+    }
+
+    Future<void> waitPlayback(Future<dynamic> playback) async {
+      try {
+        final result = await playback;
+        if (result == 0 && current())
+          _showMessage('Pelafalan tidak dapat diputar.');
+      } catch (_) {
+        if (current()) _showMessage('Pelafalan tidak dapat diputar.');
+      } finally {
+        finish();
+      }
+    }
+
+    try {
+      await _queueAudio(() async {
+        if (!current()) return;
+        await _flutterTts.stop();
+        if (!current()) return;
+        final available = await _flutterTts.isLanguageAvailable(language);
+        if (!current()) return;
+        if (available != true) {
+          _showMessage('Bahasa pelafalan belum tersedia di perangkat.');
+          return;
+        }
+        await _flutterTts.setLanguage(language);
+        if (!current()) return;
+        await _flutterTts.setSpeechRate(
+          SettingsStore.notifier.value.ttsSpeechRate,
+        );
+        if (!current()) return;
+        await _flutterTts.setPitch(1.0);
+        if (!current()) return;
+        await _flutterTts.setVolume(1.0);
+        if (!current()) return;
+        await _flutterTts.awaitSpeakCompletion(true);
+        if (!current()) return;
+        final playback = _flutterTts.speak(text);
+        started = true;
+        unawaited(waitPlayback(playback));
+      });
+    } catch (_) {
+      if (current()) _showMessage('Pelafalan tidak dapat diputar.');
+    } finally {
+      if (!started) finish();
     }
   }
 
@@ -506,12 +601,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
         decoration: BoxDecoration(
           color: filled ? colors.brandPrimary : colors.surface,
           borderRadius: BorderRadius.circular(17),
-          border: filled
-              ? null
-              : Border.all(
-                  color: colors.border,
-                  width: 1.2,
-                ),
+          border: filled ? null : Border.all(color: colors.border, width: 1.2),
           boxShadow: [
             BoxShadow(
               color: filled
@@ -551,16 +641,9 @@ class _S13VocabularyState extends State<S13Vocabulary>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Library',
-                maxLines: 2,
-                style: pageTitleStyle,
-              ),
+              Text('Library', maxLines: 2, style: pageTitleStyle),
               const SizedBox(height: 4),
-              Text(
-                '$_totalWords kata tersimpan',
-                style: pageSubtitleStyle,
-              ),
+              Text('$_totalWords kata tersimpan', style: pageSubtitleStyle),
             ],
           ),
         ),
@@ -568,14 +651,14 @@ class _S13VocabularyState extends State<S13Vocabulary>
         _buildHeaderButton(
           icon: _searchOpen ? Icons.close_rounded : Icons.search_rounded,
           tooltip: _searchOpen ? 'Tutup pencarian' : 'Cari kosakata',
-          onTap: _loading ? null : _toggleSearch,
+          onTap: _loading || _busy ? null : _toggleSearch,
         ),
         const SizedBox(width: 10),
         _buildHeaderButton(
           icon: Icons.add_rounded,
           tooltip: 'Tambah kosakata',
           filled: true,
-          onTap: _loading ? null : () => _openWordEditor(),
+          onTap: _loading || _busy ? null : () => _openWordEditor(),
         ),
       ],
     );
@@ -591,9 +674,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
       child: !_searchOpen
-          ? const SizedBox.shrink(
-              key: ValueKey('searchClosed'),
-            )
+          ? const SizedBox.shrink(key: ValueKey('searchClosed'))
           : Padding(
               key: const ValueKey('searchOpen'),
               padding: const EdgeInsets.only(top: 16),
@@ -606,16 +687,10 @@ class _S13VocabularyState extends State<S13Vocabulary>
                     _searchQuery = value;
                   });
                 },
-                style: TextStyle(
-                  color: colors.ink,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: colors.ink, fontSize: 13),
                 decoration: InputDecoration(
                   hintText: 'Cari kata atau terjemahan...',
-                  hintStyle: TextStyle(
-                    color: colors.muted,
-                    fontSize: 13,
-                  ),
+                  hintStyle: TextStyle(color: colors.muted, fontSize: 13),
                   prefixIcon: Icon(
                     Icons.search_rounded,
                     color: colors.muted,
@@ -646,17 +721,11 @@ class _S13VocabularyState extends State<S13Vocabulary>
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide(
-                      color: colors.border,
-                      width: 1.2,
-                    ),
+                    borderSide: BorderSide(color: colors.border, width: 1.2),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide(
-                      color: colors.primary,
-                      width: 1.4,
-                    ),
+                    borderSide: BorderSide(color: colors.primary, width: 1.4),
                   ),
                 ),
               ),
@@ -683,11 +752,11 @@ class _S13VocabularyState extends State<S13Vocabulary>
             padEnds: false,
             physics: const BouncingScrollPhysics(),
             onPageChanged: (index) {
+              if (index < 0 || index >= _vocab.length) return;
+              unawaited(_stopSpeaking());
               setState(() {
                 cardIndex = index;
-                showFront = true;
               });
-
               _autoSpeakCurrent();
             },
             itemBuilder: (context, index) {
@@ -695,12 +764,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
               final active = cardIndex == index;
 
               return Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  3,
-                  4,
-                  11,
-                  14,
-                ),
+                padding: const EdgeInsets.fromLTRB(3, 4, 11, 14),
                 child: AnimatedScale(
                   scale: active ? 1.0 : 0.95,
                   duration: const Duration(milliseconds: 260),
@@ -721,12 +785,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // Gradient asli dipertahankan.
   // ==========================================
 
-  Widget _buildFlashcard(
-    VocabCard word,
-    int index,
-  ) {
-    final front = cardIndex == index ? showFront : true;
-
+  Widget _buildFlashcard(VocabCard word, int index) {
     final gradient = index.isEven
         ? colors.primaryGradient
         : LinearGradient(
@@ -761,25 +820,18 @@ class _S13VocabularyState extends State<S13Vocabulary>
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(28),
-            onTap: () {
-              if (cardIndex != index) {
-                if (_pageController.hasClients) {
-                  _pageController.animateToPage(
-                    index,
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeOutCubic,
-                  );
-                }
-
-                return;
-              }
-
-              setState(() {
-                showFront = !showFront;
-              });
-
-              _autoSpeakCurrent();
-            },
+            // Kartu aktif sudah menampilkan kedua bahasa.
+            onTap: _busy || cardIndex == index
+                ? null
+                : () {
+                    if (_pageController.hasClients) {
+                      _pageController.animateToPage(
+                        index,
+                        duration: const Duration(milliseconds: 280),
+                        curve: Curves.easeOutCubic,
+                      );
+                    }
+                  },
             child: Stack(
               children: [
                 Positioned(
@@ -811,12 +863,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    21,
-                    15,
-                    17,
-                    17,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(21, 15, 17, 17),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -829,9 +876,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
                                 vertical: 7,
                               ),
                               decoration: BoxDecoration(
-                                color: colors.white.withValues(
-                                  alpha: 0.16,
-                                ),
+                                color: colors.white.withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Row(
@@ -862,76 +907,85 @@ class _S13VocabularyState extends State<S13Vocabulary>
                           ),
                           const Spacer(),
                           _buildSpeakButton(
-                            text: front ? word.english : word.indonesia,
-                            language: front ? 'en-US' : 'id-ID',
+                            text: word.english,
+                            language: 'en-US',
+                            enabled: cardIndex == index,
                           ),
                         ],
                       ),
-                      const Spacer(),
-                      TweenAnimationBuilder<double>(
-                        key: ValueKey('${word.english}-$front'),
-                        tween: Tween<double>(
-                          begin: 0,
-                          end: 1,
-                        ),
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutCubic,
-                        builder: (context, value, child) {
-                          return Opacity(
-                            opacity: value,
-                            child: Transform.translate(
-                              offset: Offset(
-                                0,
-                                8 * (1 - value),
-                              ),
-                              child: child,
-                            ),
-                          );
-                        },
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _displayWord(
-                                front ? word.english : word.indonesia,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: colors.white,
-                                fontSize: 29,
-                                height: 1.12,
-                                letterSpacing: -0.7,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 7),
-                            Text(
-                              front
-                                  ? word.example.isNotEmpty
-                                      ? word.example
-                                      : 'English vocabulary'
-                                  : _displayWord(word.english),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: colors.white.withValues(
-                                  alpha: 0.90,
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: TweenAnimationBuilder<double>(
+                                key: ValueKey('${word.id}-${word.english}'),
+                                tween: Tween<double>(begin: 0, end: 1),
+                                duration: const Duration(milliseconds: 260),
+                                curve: Curves.easeOutCubic,
+                                builder: (context, value, child) {
+                                  return Opacity(
+                                    opacity: value,
+                                    child: Transform.translate(
+                                      offset: Offset(0, 8 * (1 - value)),
+                                      child: child,
+                                    ),
+                                  );
+                                },
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: constraints.maxWidth,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _displayWord(word.english),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: colors.white,
+                                            fontSize: 29,
+                                            height: 1.12,
+                                            letterSpacing: -0.7,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 7),
+                                        Text(
+                                          word.example.isNotEmpty
+                                              ? word.example
+                                              : 'English vocabulary',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: colors.white.withValues(
+                                              alpha: 0.90,
+                                            ),
+                                            fontSize: 12,
+                                            height: 1.4,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
-                                fontSize: 12,
-                                height: 1.4,
                               ),
-                            ),
-                          ],
+                            );
+                          },
                         ),
                       ),
-                      const Spacer(),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Expanded(
                             child: Text(
-                              front ? word.indonesia : 'Bahasa Indonesia',
+                              word.indonesia,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -943,15 +997,10 @@ class _S13VocabularyState extends State<S13Vocabulary>
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            'Ketuk untuk balik',
-                            style: TextStyle(
-                              color: colors.white.withValues(
-                                alpha: 0.88,
-                              ),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          _buildSpeakButton(
+                            text: word.indonesia,
+                            language: 'id-ID',
+                            enabled: cardIndex == index,
                           ),
                         ],
                       ),
@@ -973,37 +1022,38 @@ class _S13VocabularyState extends State<S13Vocabulary>
   Widget _buildSpeakButton({
     required String text,
     required String language,
+    required bool enabled,
   }) {
+    final active =
+        enabled &&
+        _speaking &&
+        _speechText == text.trim() &&
+        _speechLanguage == language;
     return Tooltip(
-      message: 'Dengarkan pelafalan',
+      message: active
+          ? 'Hentikan pelafalan'
+          : (language == 'id-ID'
+                ? 'Dengarkan Bahasa Indonesia'
+                : 'Dengarkan Bahasa Inggris'),
       child: Material(
         color: colors.white.withValues(alpha: 0.13),
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),
-          onTap: _speaking
+          onTap: !enabled || _busy || text.trim().isEmpty
               ? null
               : () {
-                  _speak(text, language: language);
+                  unawaited(_speak(text, language: language));
                 },
           child: SizedBox(
             width: 44,
             height: 44,
             child: Center(
-              child: _speaking
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        color: colors.white,
-                        strokeWidth: 1.8,
-                      ),
-                    )
-                  : Icon(
-                      Icons.volume_up_rounded,
-                      color: colors.white,
-                      size: 23,
-                    ),
+              child: Icon(
+                active ? Icons.stop_rounded : Icons.volume_up_rounded,
+                color: colors.white,
+                size: 23,
+              ),
             ),
           ),
         ),
@@ -1020,18 +1070,9 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
     final total = _vocab.length;
 
-    final visibleCount = math.min(
-      total,
-      maxIndicators,
-    );
+    final visibleCount = math.min(total, maxIndicators);
 
-    final start = math.max(
-      0,
-      math.min(
-        cardIndex - 3,
-        total - visibleCount,
-      ),
-    );
+    final start = math.max(0, math.min(cardIndex - 3, total - visibleCount));
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -1049,30 +1090,24 @@ class _S13VocabularyState extends State<S13Vocabulary>
                   );
                 }
               : null,
-          icon: const Icon(
-            Icons.chevron_left_rounded,
-            size: 20,
-          ),
+          icon: const Icon(Icons.chevron_left_rounded, size: 20),
         ),
-        ...List.generate(
-          visibleCount,
-          (position) {
-            final index = start + position;
-            final active = cardIndex == index;
+        ...List.generate(visibleCount, (position) {
+          final index = start + position;
+          final active = cardIndex == index;
 
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-              margin: const EdgeInsets.symmetric(horizontal: 3),
-              width: active ? 20 : 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: active ? colors.secondary : colors.infoBackground,
-                borderRadius: BorderRadius.circular(10),
-              ),
-            );
-          },
-        ),
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            width: active ? 20 : 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: active ? colors.secondary : colors.infoBackground,
+              borderRadius: BorderRadius.circular(10),
+            ),
+          );
+        }),
         IconButton(
           tooltip: 'Kartu berikutnya',
           visualDensity: VisualDensity.compact,
@@ -1086,10 +1121,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
                   );
                 }
               : null,
-          icon: const Icon(
-            Icons.chevron_right_rounded,
-            size: 20,
-          ),
+          icon: const Icon(Icons.chevron_right_rounded, size: 20),
         ),
       ],
     );
@@ -1145,12 +1177,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              22,
-              23,
-              22,
-              23,
-            ),
+            padding: const EdgeInsets.fromLTRB(22, 23, 22, 23),
             child: Column(
               children: [
                 Container(
@@ -1240,10 +1267,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(23),
-        border: Border.all(
-          color: colors.border,
-          width: 1.2,
-        ),
+        border: Border.all(color: colors.border, width: 1.2),
         boxShadow: [
           BoxShadow(
             color: colors.ink.withValues(alpha: 0.035),
@@ -1258,10 +1282,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
           Row(
             children: [
               Expanded(
-                child: Text(
-                  'Progres kosakata',
-                  style: sectionTitleStyle,
-                ),
+                child: Text('Progres kosakata', style: sectionTitleStyle),
               ),
               const SizedBox(width: 8),
               Text(
@@ -1334,10 +1355,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
           ),
         if (_learningWords > 0 && _reviewWords > 0) const SizedBox(width: 4),
         if (_reviewWords > 0)
-          Expanded(
-            flex: _reviewWords,
-            child: _progressSegment(reviewColor),
-          ),
+          Expanded(flex: _reviewWords, child: _progressSegment(reviewColor)),
       ],
     );
   }
@@ -1364,10 +1382,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
         Container(
           width: 8,
           height: 8,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 5),
         Text(
@@ -1402,11 +1417,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
     );
   }
 
-  Widget _buildFilterChip(
-    String label,
-    int index,
-    int count,
-  ) {
+  Widget _buildFilterChip(String label, int index, int count) {
     final active = filterIndex == index;
 
     return Semantics(
@@ -1442,10 +1453,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
               });
             },
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1502,10 +1510,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: colors.border,
-          width: 1.2,
-        ),
+        border: Border.all(color: colors.border, width: 1.2),
         boxShadow: [
           BoxShadow(
             color: colors.ink.withValues(alpha: 0.035),
@@ -1524,9 +1529,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
                 _buildVocabularyTile(words[i]),
                 if (i < words.length - 1)
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 17,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 17),
                     child: Divider(
                       height: 1,
                       thickness: 1,
@@ -1550,17 +1553,12 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
     final initial = title.isEmpty
         ? '?'
-        : String.fromCharCode(
-            title.runes.first,
-          ).toUpperCase();
+        : String.fromCharCode(title.runes.first).toUpperCase();
 
     return InkWell(
       onTap: () => _openWordDetails(word),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 15,
-          vertical: 15,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 15),
         child: Row(
           children: [
             Container(
@@ -1604,10 +1602,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
             ),
             const SizedBox(width: 9),
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 11,
-                vertical: 7,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
               decoration: BoxDecoration(
                 color: _statusBackground(word.status),
                 borderRadius: BorderRadius.circular(20),
@@ -1639,40 +1634,34 @@ class _S13VocabularyState extends State<S13Vocabulary>
     final title = searching
         ? 'Kosakata tidak ditemukan'
         : completelyEmpty
-            ? 'Belum ada kosakata'
-            : filterIndex == 1
-                ? 'Tidak ada kata yang perlu review'
-                : filterIndex == 2
-                    ? 'Belum ada kata yang dikuasai'
-                    : 'Koleksi kosakata masih kosong';
+        ? 'Belum ada kosakata'
+        : filterIndex == 1
+        ? 'Tidak ada kata yang perlu review'
+        : filterIndex == 2
+        ? 'Belum ada kata yang dikuasai'
+        : 'Koleksi kosakata masih kosong';
 
     final description = searching
         ? 'Coba gunakan kata kunci yang berbeda.'
         : completelyEmpty
-            ? 'Kosakata yang kamu tambahkan '
-                'akan muncul di sini.'
-            : filterIndex == 1
-                ? 'Kamu bisa melanjutkan belajar '
-                    'kosakata lainnya.'
-                : filterIndex == 2
-                    ? 'Lakukan latihan untuk meningkatkan '
-                        'penguasaan kosakata.'
-                    : 'Tambahkan kosakata untuk '
-                        'memulai belajar.';
+        ? 'Kosakata yang kamu tambahkan '
+              'akan muncul di sini.'
+        : filterIndex == 1
+        ? 'Kamu bisa melanjutkan belajar '
+              'kosakata lainnya.'
+        : filterIndex == 2
+        ? 'Lakukan latihan untuk meningkatkan '
+              'penguasaan kosakata.'
+        : 'Tambahkan kosakata untuk '
+              'memulai belajar.';
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 23,
-        vertical: 30,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 23, vertical: 30),
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: colors.border,
-          width: 1.2,
-        ),
+        border: Border.all(color: colors.border, width: 1.2),
       ),
       child: Column(
         children: [
@@ -1690,20 +1679,12 @@ class _S13VocabularyState extends State<S13Vocabulary>
             ),
           ),
           const SizedBox(height: 16),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: vocabularyTitleStyle,
-          ),
+          Text(title, textAlign: TextAlign.center, style: vocabularyTitleStyle),
           const SizedBox(height: 7),
           Text(
             description,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colors.muted,
-              fontSize: 12,
-              height: 1.45,
-            ),
+            style: TextStyle(color: colors.muted, fontSize: 12, height: 1.45),
           ),
         ],
       ),
@@ -1730,109 +1711,143 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ==========================================
 
   Future<void> _openWordDetails(VocabCard word) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: colors.surface,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(30),
+    final action = await _withModal<String>(
+      () => showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: colors.surface,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
         ),
-      ),
-      builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: StatefulBuilder(
-            builder: (context, setSheetState) {
-              final sheetColors = context.appColors;
+        builder: (sheetContext) {
+          return SafeArea(
+            top: false,
+            child: StatefulBuilder(
+              builder: (context, setSheetState) {
+                final sheetColors = context.appColors;
 
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  23,
-                  12,
-                  23,
-                  26,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Center(
-                      child: _buildSheetHandle(),
-                    ),
-                    const SizedBox(height: 23),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _displayWord(word.english),
-                            style: pageTitleStyle,
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(23, 12, 23, 26),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Center(child: _buildSheetHandle()),
+                      const SizedBox(height: 23),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _displayWord(word.english),
+                              style: pageTitleStyle,
+                            ),
+                          ),
+                          _buildHeaderButton(
+                            icon: Icons.volume_up_rounded,
+                            tooltip: 'Dengarkan pelafalan',
+                            onTap: () {
+                              unawaited(
+                                _speak(word.english, owner: sheetContext),
+                              );
+                            },
+                            filled: true,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              word.indonesia,
+                              style: TextStyle(
+                                color: sheetColors.muted,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Dengarkan Bahasa Indonesia',
+                            onPressed: () => unawaited(
+                              _speak(
+                                word.indonesia,
+                                language: 'id-ID',
+                                owner: sheetContext,
+                              ),
+                            ),
+                            icon: Icon(
+                              Icons.volume_up_rounded,
+                              color: sheetColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (word.wordType.trim().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          word.wordType,
+                          style: TextStyle(
+                            color: sheetColors.muted,
+                            fontSize: 12,
                           ),
                         ),
-                        _buildHeaderButton(
-                          icon: Icons.volume_up_rounded,
-                          tooltip: 'Dengarkan pelafalan',
-                          onTap: () {
-                            _speak(word.english);
-                          },
-                          filled: true,
+                      ],
+                      if (word.example.trim().isNotEmpty ||
+                          word.exampleIndonesia.trim().isNotEmpty) ...[
+                        const SizedBox(height: 22),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(17),
+                          decoration: BoxDecoration(
+                            color: sheetColors.selected,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'CONTOH KALIMAT',
+                                style: TextStyle(
+                                  color: sheetColors.primary,
+                                  fontSize: 12,
+                                  letterSpacing: 0.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 9),
+                              if (word.example.trim().isNotEmpty)
+                                Text(
+                                  word.example,
+                                  style: TextStyle(
+                                    color: sheetColors.ink,
+                                    fontSize: 14,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              if (word.exampleIndonesia.trim().isNotEmpty) ...[
+                                if (word.example.trim().isNotEmpty)
+                                  const SizedBox(height: 6),
+                                Text(
+                                  word.exampleIndonesia,
+                                  style: TextStyle(
+                                    color: sheetColors.muted,
+                                    fontSize: 13,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      word.indonesia,
-                      style: TextStyle(
-                        color: sheetColors.muted,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    if (word.example.isNotEmpty) ...[
-                      const SizedBox(height: 22),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(17),
-                        decoration: BoxDecoration(
-                          color: sheetColors.selected,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'CONTOH KALIMAT',
-                              style: TextStyle(
-                                color: sheetColors.primary,
-                                fontSize: 12,
-                                letterSpacing: 0.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 9),
-                            Text(
-                              word.example,
-                              style: TextStyle(
-                                color: sheetColors.ink,
-                                fontSize: 14,
-                                height: 1.45,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 24),
-                    Text(
-                      'Status penguasaan',
-                      style: sectionTitleStyle,
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: VocabStatus.values.map(
-                        (status) {
+                      const SizedBox(height: 24),
+                      Text('Status penguasaan', style: sectionTitleStyle),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: VocabStatus.values.map((status) {
                           final selected = word.status == status;
 
                           return ChoiceChip(
@@ -1850,9 +1865,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
                             ),
                             side: BorderSide(
                               color: selected
-                                  ? _statusColor(status).withValues(
-                                      alpha: 0.4,
-                                    )
+                                  ? _statusColor(status).withValues(alpha: 0.4)
                                   : sheetColors.border,
                             ),
                             shape: RoundedRectangleBorder(
@@ -1861,19 +1874,19 @@ class _S13VocabularyState extends State<S13Vocabulary>
                             onSelected: (_) async {
                               if (_mutating) return;
 
-                              _mutating = true;
+                              setState(() {
+                                _mutating = true;
+                              });
 
                               try {
                                 final saved =
                                     await LearningStore.updateWordLevel(
-                                  wordId: word.id,
-                                  level: _wordLevel(status),
-                                );
+                                      wordId: word.id,
+                                      level: _wordLevel(status),
+                                    );
 
                                 if (!saved) {
-                                  throw StateError(
-                                    'Kosakata tidak ditemukan.',
-                                  );
+                                  throw StateError('Kosakata tidak ditemukan.');
                                 }
 
                                 word.status = status;
@@ -1884,80 +1897,78 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
                                 await _loadVocabulary();
                               } catch (_) {
-                                _showMessage(
-                                  'Status kosakata gagal disimpan.',
-                                );
+                                _showMessage('Status kosakata gagal disimpan.');
                               } finally {
-                                _mutating = false;
+                                if (mounted)
+                                  setState(() {
+                                    _mutating = false;
+                                  });
                               }
                             },
                           );
-                        },
-                      ).toList(),
-                    ),
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(sheetContext, 'edit');
-                            },
-                            icon: const Icon(
-                              Icons.edit_outlined,
-                              size: 18,
-                            ),
-                            label: const Text('Edit kata'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: sheetColors.primary,
-                              side: BorderSide(
-                                color: sheetColors.border,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 15,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(sheetContext, 'delete');
-                            },
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 19,
-                            ),
-                            label: const Text('Hapus'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: sheetColors.error,
-                              side: BorderSide(
-                                color: sheetColors.error.withValues(
-                                  alpha: 0.25,
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                if (!_mutating)
+                                  Navigator.pop(sheetContext, 'edit');
+                              },
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              label: const Text('Edit kata'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: sheetColors.primary,
+                                side: BorderSide(color: sheetColors.border),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 15,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
                                 ),
                               ),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 15,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                if (!_mutating)
+                                  Navigator.pop(sheetContext, 'delete');
+                              },
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 19,
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
+                              label: const Text('Hapus'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: sheetColors.error,
+                                side: BorderSide(
+                                  color: sheetColors.error.withValues(
+                                    alpha: 0.25,
+                                  ),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 15,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        );
-      },
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      ),
     );
 
     if (!mounted) return;
@@ -1973,31 +1984,31 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ADD / EDIT WORD
   // ==========================================
 
-  Future<void> _openWordEditor({
-    VocabCard? existing,
-  }) async {
-    final result = await showModalBottomSheet<VocabCard>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: colors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(30),
+  Future<void> _openWordEditor({VocabCard? existing}) async {
+    final result = await _withModal<VocabCard>(
+      () => showModalBottomSheet<VocabCard>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: colors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
         ),
+        builder: (sheetContext) {
+          return _VocabularyEditorSheet(
+            existing: existing,
+            vocabulary: List.unmodifiable(_vocab),
+          );
+        },
       ),
-      builder: (sheetContext) {
-        return _VocabularyEditorSheet(
-          existing: existing,
-          vocabulary: _vocab,
-        );
-      },
     );
 
     if (!mounted || result == null) return;
 
     if (_mutating || _loadFailed) return;
 
-    _mutating = true;
+    setState(() {
+      _mutating = true;
+    });
 
     try {
       if (existing == null) {
@@ -2019,7 +2030,6 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
       setState(() {
         filterIndex = 0;
-        showFront = true;
       });
 
       await _loadVocabulary();
@@ -2030,11 +2040,12 @@ class _S13VocabularyState extends State<S13Vocabulary>
             : 'Kosakata berhasil diperbarui.',
       );
     } catch (_) {
-      _showMessage(
-        'Kosakata gagal disimpan. Periksa apakah sudah ada.',
-      );
+      _showMessage('Kosakata gagal disimpan. Periksa apakah sudah ada.');
     } finally {
-      _mutating = false;
+      if (mounted)
+        setState(() {
+          _mutating = false;
+        });
     }
   }
 
@@ -2043,56 +2054,58 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ==========================================
 
   Future<void> _confirmDelete(VocabCard word) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final dialogColors = dialogContext.appColors;
+    final confirmed = await _withModal<bool>(
+      () => showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          final dialogColors = dialogContext.appColors;
 
-        return AlertDialog(
-          backgroundColor: dialogColors.surface,
-          surfaceTintColor: dialogColors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          title: Text(
-            'Hapus kosakata?',
-            style: TextStyle(
-              color: dialogColors.ink,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
+          return AlertDialog(
+            backgroundColor: dialogColors.surface,
+            surfaceTintColor: dialogColors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
             ),
-          ),
-          content: Text(
-            '"${_displayWord(word.english)}" '
-            'akan dihapus dari koleksi kosakatamu.',
-            style: TextStyle(
-              color: dialogColors.muted,
-              fontSize: 13,
-              height: 1.45,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, false);
-              },
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, true);
-              },
-              child: Text(
-                'Hapus',
-                style: TextStyle(
-                  color: dialogColors.error,
-                  fontWeight: FontWeight.w800,
-                ),
+            title: Text(
+              'Hapus kosakata?',
+              style: TextStyle(
+                color: dialogColors.ink,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
               ),
             ),
-          ],
-        );
-      },
+            content: Text(
+              '"${_displayWord(word.english)}" '
+              'akan dihapus dari koleksi kosakatamu.',
+              style: TextStyle(
+                color: dialogColors.muted,
+                fontSize: 13,
+                height: 1.45,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dialogContext, false);
+                },
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dialogContext, true);
+                },
+                child: Text(
+                  'Hapus',
+                  style: TextStyle(
+                    color: dialogColors.error,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
 
     if (!mounted || confirmed != true) {
@@ -2101,7 +2114,9 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
     if (_mutating || _loadFailed) return;
 
-    _mutating = true;
+    setState(() {
+      _mutating = true;
+    });
 
     try {
       if (!await LearningStore.deleteWord(word.id)) {
@@ -2114,7 +2129,10 @@ class _S13VocabularyState extends State<S13Vocabulary>
     } catch (_) {
       _showMessage('Kosakata gagal dihapus.');
     } finally {
-      _mutating = false;
+      if (mounted)
+        setState(() {
+          _mutating = false;
+        });
     }
   }
 
@@ -2123,18 +2141,14 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ==========================================
 
   Widget _buildReviewButton() {
-    final enabled =
-        !_loading && !_loadFailed && !_reviewing && _practiceCount > 0;
+    final enabled = !_loading && !_loadFailed && !_busy && _practiceCount > 0;
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(30),
         gradient: enabled
             ? LinearGradient(
-                colors: [
-                  colors.brandPrimary,
-                  colors.brandSecondary,
-                ],
+                colors: [colors.brandPrimary, colors.brandSecondary],
               )
             : null,
         color: enabled ? null : colors.border,
@@ -2155,10 +2169,7 @@ class _S13VocabularyState extends State<S13Vocabulary>
           onTap: enabled ? _startReview : null,
           borderRadius: BorderRadius.circular(30),
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 12,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
                 CircleAvatar(
@@ -2223,29 +2234,40 @@ class _S13VocabularyState extends State<S13Vocabulary>
   // ==========================================
 
   Future<void> _startReview() async {
-    if (_reviewing || _loadFailed || _practiceCount == 0) {
+    if (_busy ||
+        !_pageActive ||
+        _loading ||
+        _loadFailed ||
+        _practiceCount == 0) {
       return;
     }
-
-    final reviewCards = [
-      ..._vocab.where(
-        (word) => word.status == VocabStatus.review,
-      ),
-      ..._vocab.where(
-        (word) => word.status == VocabStatus.learning,
-      ),
-    ];
-
-    if (reviewCards.isEmpty) return;
 
     setState(() {
       _reviewing = true;
     });
 
     try {
-      await _flutterTts.stop();
+      await _stopSpeaking();
+      if (!mounted || !_pageActive) return;
+      if (await LearningStore.getDailyGoal() == null) {
+        if (!mounted || !_pageActive) return;
+        final goal = await showDailyGoalPicker(context);
+        if (!mounted || goal == null) return;
+        await LearningStore.chooseGoalOnce(goal);
+      }
+      final currentGoal = await LearningStore.getDailyGoal();
+      if (!mounted || !_pageActive || currentGoal == null) return;
 
-      if (!mounted) return;
+      // Ambil koleksi terbaru setelah dialog target ditutup.
+      final latest = (await LearningStore.getWords())
+          .map(VocabCard.fromStudyWord)
+          .toList();
+      if (!mounted || !_pageActive) return;
+      final reviewCards = List<VocabCard>.unmodifiable([
+        ...latest.where((word) => word.status == VocabStatus.review),
+        ...latest.where((word) => word.status == VocabStatus.learning),
+      ]);
+      if (reviewCards.isEmpty) return;
 
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
@@ -2266,6 +2288,9 @@ class _S13VocabularyState extends State<S13Vocabulary>
           },
         ),
       );
+    } catch (error) {
+      debugPrint('Gagal membuka review: $error');
+      _showMessage('Review kosakata belum dapat dibuka.');
     } finally {
       if (mounted) {
         await _loadVocabulary();
@@ -2289,135 +2314,140 @@ class _S13VocabularyState extends State<S13Vocabulary>
 
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: _loading
-                  ? Center(
-                      child: CircularProgressIndicator(
-                        color: colors.primary,
-                      ),
-                    )
-                  : _loadFailed
-                      ? Center(
-                          child: TextButton.icon(
-                            onPressed: () => _loadVocabulary(),
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Gagal memuat. Coba lagi'),
+    return PopScope<void>(
+      canPop: !_busy,
+      child: Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: _loading
+                    ? Center(
+                        child: CircularProgressIndicator(color: colors.primary),
+                      )
+                    : _loadFailed
+                    ? Center(
+                        child: TextButton.icon(
+                          onPressed: () => _loadVocabulary(),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Gagal memuat. Coba lagi'),
+                        ),
+                      )
+                    : Stack(
+                        children: [
+                          // Background lembut.
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Color.lerp(
+                                      colors.background,
+                                      colors.selected,
+                                      0.65,
+                                    )!,
+                                    colors.background,
+                                    colors.background,
+                                  ],
+                                  stops: const [0.0, 0.42, 1.0],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                ),
+                              ),
+                            ),
                           ),
-                        )
-                      : Stack(
-                          children: [
-                            // Background lembut.
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      Color.lerp(
+
+                          // Content.
+                          Positioned.fill(
+                            child: ListView(
+                              physics: const BouncingScrollPhysics(),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding: EdgeInsets.fromLTRB(
+                                20,
+                                18,
+                                20,
+                                keyboardVisible ? 25 : 110,
+                              ),
+                              children: [
+                                _buildHeader(),
+                                _buildSearchField(),
+                                const SizedBox(height: 22),
+                                _buildFlashcardCarousel(),
+                                const SizedBox(height: 18),
+                                _buildProgressCard(),
+                                const SizedBox(height: 18),
+                                _buildFilters(),
+                                const SizedBox(height: 17),
+                                _buildVocabularyList(),
+                              ],
+                            ),
+                          ),
+
+                          // Bottom fade.
+                          if (!keyboardVisible)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: IgnorePointer(
+                                child: Container(
+                                  height: 108,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        colors.background.withValues(alpha: 0),
                                         colors.background,
-                                        colors.selected,
-                                        0.65,
-                                      )!,
-                                      colors.background,
-                                      colors.background,
-                                    ],
-                                    stops: const [
-                                      0.0,
-                                      0.42,
-                                      1.0,
-                                    ],
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            // Content.
-                            Positioned.fill(
-                              child: ListView(
-                                physics: const BouncingScrollPhysics(),
-                                keyboardDismissBehavior:
-                                    ScrollViewKeyboardDismissBehavior.onDrag,
-                                padding: EdgeInsets.fromLTRB(
-                                  20,
-                                  18,
-                                  20,
-                                  keyboardVisible ? 25 : 110,
-                                ),
-                                children: [
-                                  _buildHeader(),
-                                  _buildSearchField(),
-                                  const SizedBox(height: 22),
-                                  _buildFlashcardCarousel(),
-                                  const SizedBox(height: 18),
-                                  _buildProgressCard(),
-                                  const SizedBox(height: 18),
-                                  _buildFilters(),
-                                  const SizedBox(height: 17),
-                                  _buildVocabularyList(),
-                                ],
-                              ),
-                            ),
-
-                            // Bottom fade.
-                            if (!keyboardVisible)
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                child: IgnorePointer(
-                                  child: Container(
-                                    height: 108,
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          colors.background.withValues(
-                                            alpha: 0,
-                                          ),
-                                          colors.background,
-                                          colors.background,
-                                        ],
-                                        stops: const [
-                                          0.0,
-                                          0.65,
-                                          1.0,
-                                        ],
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                      ),
+                                        colors.background,
+                                      ],
+                                      stops: const [0.0, 0.65, 1.0],
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
                                     ),
                                   ),
                                 ),
                               ),
+                            ),
 
-                            // Floating review.
-                            if (!keyboardVisible)
-                              Positioned(
-                                left: 20,
-                                right: 20,
-                                bottom: 18,
-                                child: _buildReviewButton(),
-                              ),
-                          ],
-                        ),
-            ),
-
-            // Bottom navigation LastSeen.
-            if (!embedded)
-              BottomNav(
-                currentIndex: 3,
-                onChanged: (index) {
-                  _flutterTts.stop();
-
-                  openTab(context, index);
-                },
+                          // Floating review.
+                          if (!keyboardVisible)
+                            Positioned(
+                              left: 20,
+                              right: 20,
+                              bottom: 18,
+                              child: _buildReviewButton(),
+                            ),
+                        ],
+                      ),
               ),
-          ],
+
+              // Bottom navigation LastSeen.
+              if (!embedded)
+                BottomNav(
+                  currentIndex: 3,
+                  onChanged: (index) {
+                    if (_busy || !_pageActive) return;
+                    setState(() {
+                      _navigationBusy = true;
+                    });
+                    unawaited(() async {
+                      try {
+                        await _stopSpeaking();
+                        if (mounted && _pageActive) openTab(context, index);
+                      } catch (error) {
+                        debugPrint('Gagal membuka tab: $error');
+                      } finally {
+                        if (mounted)
+                          setState(() {
+                            _navigationBusy = false;
+                          });
+                      }
+                    }());
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -2428,27 +2458,26 @@ class _S13VocabularyState extends State<S13Vocabulary>
 // VOCABULARY STATUS
 // ==========================================
 
-enum VocabStatus {
-  review,
-  learning,
-  mastered,
-}
+enum VocabStatus { review, learning, mastered }
 
 // ==========================================
 // VOCABULARY MODEL
 // ==========================================
 
 WordLevel _wordLevel(VocabStatus status) => switch (status) {
-      VocabStatus.learning => WordLevel.newWord,
-      VocabStatus.review => WordLevel.review,
-      VocabStatus.mastered => WordLevel.mastered,
-    };
+  VocabStatus.learning => WordLevel.newWord,
+  VocabStatus.review => WordLevel.review,
+  VocabStatus.mastered => WordLevel.mastered,
+};
 
 class VocabCard {
   final String id;
   final String english;
   final String indonesia;
   final String example;
+  final String exampleIndonesia;
+  final String wordType;
+  final String pronunciation;
 
   VocabStatus status;
 
@@ -2457,20 +2486,26 @@ class VocabCard {
     this.indonesia,
     this.example, {
     this.id = '',
+    this.exampleIndonesia = '',
+    this.wordType = '',
+    this.pronunciation = '',
     this.status = VocabStatus.review,
   });
 
   factory VocabCard.fromStudyWord(StudyWord word) => VocabCard(
-        word.word,
-        word.meaning,
-        word.exampleEnglish,
-        id: word.id,
-        status: switch (word.level) {
-          WordLevel.newWord => VocabStatus.learning,
-          WordLevel.review => VocabStatus.review,
-          WordLevel.mastered => VocabStatus.mastered,
-        },
-      );
+    word.word,
+    word.meaning,
+    word.exampleEnglish,
+    id: word.id,
+    exampleIndonesia: word.exampleIndonesia,
+    wordType: word.wordType,
+    pronunciation: word.pronunciation,
+    status: switch (word.level) {
+      WordLevel.newWord => VocabStatus.learning,
+      WordLevel.review => VocabStatus.review,
+      WordLevel.mastered => VocabStatus.mastered,
+    },
+  );
 }
 
 // ==========================================
@@ -2504,6 +2539,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
   late final TextEditingController _exampleController;
 
   String? _duplicateError;
+  bool _submitted = false;
 
   @override
   void initState() {
@@ -2536,7 +2572,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
   // ==========================================
 
   void _submit() {
-    if (!_formKey.currentState!.validate()) {
+    if (_submitted || !_formKey.currentState!.validate()) {
       return;
     }
 
@@ -2559,6 +2595,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
       return;
     }
 
+    _submitted = true;
     Navigator.pop(
       context,
       VocabCard(
@@ -2593,10 +2630,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
           });
         }
       },
-      style: TextStyle(
-        color: colors.ink,
-        fontSize: 13,
-      ),
+      style: TextStyle(color: colors.ink, fontSize: 13),
       validator: requiredField
           ? (value) {
               if (value == null || value.trim().isEmpty) {
@@ -2609,19 +2643,9 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        labelStyle: TextStyle(
-          color: colors.muted,
-          fontSize: 12,
-        ),
-        hintStyle: TextStyle(
-          color: colors.muted,
-          fontSize: 12,
-        ),
-        prefixIcon: Icon(
-          icon,
-          color: colors.muted,
-          size: 20,
-        ),
+        labelStyle: TextStyle(color: colors.muted, fontSize: 12),
+        hintStyle: TextStyle(color: colors.muted, fontSize: 12),
+        prefixIcon: Icon(icon, color: colors.muted, size: 20),
         filled: true,
         fillColor: colors.background,
         contentPadding: const EdgeInsets.symmetric(
@@ -2630,22 +2654,15 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(17),
-          borderSide: BorderSide(
-            color: colors.border,
-          ),
+          borderSide: BorderSide(color: colors.border),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(17),
-          borderSide: BorderSide(
-            color: colors.border,
-          ),
+          borderSide: BorderSide(color: colors.border),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(17),
-          borderSide: BorderSide(
-            color: colors.primary,
-            width: 1.4,
-          ),
+          borderSide: BorderSide(color: colors.primary, width: 1.4),
         ),
       ),
     );
@@ -2662,12 +2679,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          23,
-          12,
-          23,
-          24 + keyboardHeight,
-        ),
+        padding: EdgeInsets.fromLTRB(23, 12, 23, 24 + keyboardHeight),
         child: Form(
           key: _formKey,
           child: Column(
@@ -2730,10 +2742,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
                 const SizedBox(height: 12),
                 Text(
                   _duplicateError!,
-                  style: TextStyle(
-                    color: colors.error,
-                    fontSize: 12,
-                  ),
+                  style: TextStyle(color: colors.error, fontSize: 12),
                 ),
               ],
               const SizedBox(height: 24),
@@ -2745,10 +2754,7 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
                   icon: const Icon(Icons.check_rounded),
                   label: const Text(
                     'Simpan kosakata',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                   ),
                   style: ElevatedButton.styleFrom(
                     elevation: 0,
@@ -2775,15 +2781,9 @@ class _VocabularyEditorSheetState extends State<_VocabularyEditorSheet> {
 class _VocabularyReviewSession extends StatefulWidget {
   final List<VocabCard> cards;
 
-  final Future<void> Function(
-    VocabCard word,
-    VocabStatus status,
-  ) onRated;
+  final Future<void> Function(VocabCard word, VocabStatus status) onRated;
 
-  const _VocabularyReviewSession({
-    required this.cards,
-    required this.onRated,
-  });
+  const _VocabularyReviewSession({required this.cards, required this.onRated});
 
   @override
   State<_VocabularyReviewSession> createState() =>
@@ -2802,7 +2802,6 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
   int _learning = 0;
   int _review = 0;
 
-  bool _revealed = false;
   bool _saving = false;
 
   bool get _finished => _index >= widget.cards.length;
@@ -2812,7 +2811,7 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
   // ==========================================
 
   Future<void> _rate(VocabStatus status) async {
-    if (_saving || !_revealed || _finished) {
+    if (_saving || _finished) {
       return;
     }
 
@@ -2843,15 +2842,12 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
         }
 
         _index++;
-        _revealed = false;
       });
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
-              'Hasil review gagal disimpan. Coba lagi.',
-            ),
+            content: Text('Hasil review gagal disimpan. Coba lagi.'),
           ),
         );
       }
@@ -2889,9 +2885,7 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
   Widget _buildReviewCard(VocabCard word) {
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(
-        minHeight: 280,
-      ),
+      constraints: const BoxConstraints(minHeight: 280),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
@@ -2907,83 +2901,114 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
         borderRadius: BorderRadius.circular(28),
         clipBehavior: Clip.antiAlias,
         child: Ink(
-          decoration: BoxDecoration(
-            gradient: colors.primaryGradient,
-          ),
-          child: InkWell(
-            onTap: _saving
-                ? null
-                : () {
-                    setState(() {
-                      _revealed = !_revealed;
-                    });
-                  },
-            child: Padding(
-              padding: const EdgeInsets.all(26),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    color: colors.white.withValues(alpha: 0.88),
-                    size: 25,
-                  ),
-                  const SizedBox(height: 25),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: Text(
-                      _displayWord(
-                        _revealed ? word.indonesia : word.english,
-                      ),
-                      key: ValueKey(
-                        '${word.english}-$_revealed',
-                      ),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: colors.white,
-                        fontSize: 29,
-                        fontWeight: FontWeight.w800,
-                        height: 1.25,
-                        letterSpacing: -0.7,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 15),
-                  Text(
-                    _revealed ? word.example : 'Apa arti kata ini?',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: colors.white.withValues(alpha: 0.90),
-                      fontSize: 13,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 27),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+          decoration: BoxDecoration(gradient: colors.primaryGradient),
+          child: Padding(
+            padding: const EdgeInsets.all(26),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.auto_awesome_rounded,
+                  color: colors.white.withValues(alpha: 0.88),
+                  size: 25,
+                ),
+                const SizedBox(height: 18),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  child: Column(
+                    key: ValueKey(word.id),
                     children: [
-                      Icon(
-                        Icons.flip_camera_android_outlined,
-                        color: colors.white.withValues(alpha: 0.88),
-                        size: 18,
+                      Text(
+                        'BAHASA INGGRIS',
+                        style: TextStyle(
+                          color: colors.white.withValues(alpha: 0.88),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          _revealed
-                              ? 'Ketuk untuk kembali'
-                              : 'Ketuk untuk melihat jawaban',
-                          textAlign: TextAlign.center,
+                      const SizedBox(height: 10),
+                      Text(
+                        _displayWord(word.english),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.white,
+                          fontSize: 29,
+                          fontWeight: FontWeight.w800,
+                          height: 1.25,
+                        ),
+                      ),
+                      if (word.wordType.trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          word.wordType,
                           style: TextStyle(
                             color: colors.white.withValues(alpha: 0.88),
                             fontSize: 12,
                           ),
                         ),
+                      ],
+                      const SizedBox(height: 14),
+                      Divider(color: colors.white.withValues(alpha: 0.30)),
+                      const SizedBox(height: 14),
+                      Text(
+                        'BAHASA INDONESIA',
+                        style: TextStyle(
+                          color: colors.white.withValues(alpha: 0.88),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
+                      const SizedBox(height: 10),
+                      Text(
+                        word.indonesia,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.white,
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
+                          height: 1.25,
+                        ),
+                      ),
+                      if (word.example.trim().isNotEmpty ||
+                          word.exampleIndonesia.trim().isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Text(
+                          'CONTOH KALIMAT',
+                          style: TextStyle(
+                            color: colors.white.withValues(alpha: 0.88),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (word.example.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            word.example,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: colors.white,
+                              fontSize: 13,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                        if (word.exampleIndonesia.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            word.exampleIndonesia,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: colors.white.withValues(alpha: 0.88),
+                              fontSize: 13,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                      ],
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -3010,17 +3035,10 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
           onTap: _saving ? null : onTap,
           borderRadius: BorderRadius.circular(19),
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 5,
-              vertical: 18,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 18),
             child: Column(
               children: [
-                Icon(
-                  icon,
-                  color: color,
-                  size: 26,
-                ),
+                Icon(icon, color: color, size: 26),
                 const SizedBox(height: 8),
                 Text(
                   label,
@@ -3078,11 +3096,7 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
               'Terus berlatih untuk memperkuat '
               'penguasaan kosakatamu.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                color: colors.muted,
-                fontSize: 13,
-                height: 1.45,
-              ),
+              style: TextStyle(color: colors.muted, fontSize: 13, height: 1.45),
             ),
             const SizedBox(height: 28),
             Container(
@@ -3090,36 +3104,15 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
               decoration: BoxDecoration(
                 color: colors.surface,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: colors.border,
-                  width: 1.2,
-                ),
+                border: Border.all(color: colors.border, width: 1.2),
               ),
               child: Column(
                 children: [
-                  _buildResultRow(
-                    'Dikuasai',
-                    _mastered,
-                    colors.success,
-                  ),
-                  Divider(
-                    height: 23,
-                    color: colors.border,
-                  ),
-                  _buildResultRow(
-                    'Sedang belajar',
-                    _learning,
-                    colors.primary,
-                  ),
-                  Divider(
-                    height: 23,
-                    color: colors.border,
-                  ),
-                  _buildResultRow(
-                    'Perlu review lagi',
-                    _review,
-                    colors.warning,
-                  ),
+                  _buildResultRow('Dikuasai', _mastered, colors.success),
+                  Divider(height: 23, color: colors.border),
+                  _buildResultRow('Sedang belajar', _learning, colors.primary),
+                  Divider(height: 23, color: colors.border),
+                  _buildResultRow('Perlu review lagi', _review, colors.warning),
                 ],
               ),
             ),
@@ -3141,10 +3134,7 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
                 ),
                 child: const Text(
                   'Kembali ke Library',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                 ),
               ),
             ),
@@ -3158,20 +3148,13 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
   // RESULT ROW
   // ==========================================
 
-  Widget _buildResultRow(
-    String label,
-    int value,
-    Color color,
-  ) {
+  Widget _buildResultRow(String label, int value, Color color) {
     return Row(
       children: [
         Container(
           width: 10,
           height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -3206,190 +3189,156 @@ class _VocabularyReviewSessionState extends State<_VocabularyReviewSession> {
 
     final progress = total == 0 ? 0.0 : _index / total;
 
-    return Scaffold(
-      backgroundColor: colors.background,
-      appBar: AppBar(
+    return PopScope<void>(
+      canPop: !_saving,
+      child: Scaffold(
         backgroundColor: colors.background,
-        surfaceTintColor: colors.transparent,
-        elevation: 0,
-        foregroundColor: colors.ink,
-        title: const Text(
-          'Review Kosakata',
-          style: TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
+        appBar: AppBar(
+          backgroundColor: colors.background,
+          surfaceTintColor: colors.transparent,
+          elevation: 0,
+          foregroundColor: colors.ink,
+          title: const Text(
+            'Review Kosakata',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
           ),
         ),
-      ),
-      body: SafeArea(
-        child: total == 0
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.style_outlined,
-                        color: colors.muted,
-                        size: 48,
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Belum ada kosakata',
-                        style: TextStyle(
-                          color: colors.ink,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Tambahkan kosakata terlebih dahulu.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
+        body: SafeArea(
+          child: total == 0
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.style_outlined,
                           color: colors.muted,
-                          fontSize: 13,
+                          size: 48,
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          'Belum ada kosakata',
+                          style: TextStyle(
+                            color: colors.ink,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Tambahkan kosakata terlebih dahulu.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: colors.muted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 18),
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pop(context);
+                          },
+                          child: Text(
+                            'Kembali ke Library',
+                            style: TextStyle(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : _finished
+              ? _buildCompleted()
+              : SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Kartu ${_index + 1} dari $total',
+                            style: TextStyle(
+                              color: colors.muted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(progress * 100).round()}%',
+                            style: TextStyle(
+                              color: colors.primary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 8,
+                          color: colors.primary,
+                          backgroundColor: colors.border,
                         ),
                       ),
-                      const SizedBox(height: 18),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(context);
-                        },
+                      const SizedBox(height: 30),
+                      _buildReviewCard(widget.cards[_index]),
+                      const SizedBox(height: 30),
+                      Center(
                         child: Text(
-                          'Kembali ke Library',
+                          'Seberapa baik kamu mengingatnya?',
+                          textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: colors.primary,
+                            color: colors.ink,
+                            fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          _buildRatingButton(
+                            label: 'Belum hafal',
+                            icon: Icons.refresh_rounded,
+                            color: colors.warning,
+                            fill: colors.warningBackground,
+                            onTap: () {
+                              _rate(VocabStatus.review);
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          _buildRatingButton(
+                            label: 'Masih belajar',
+                            icon: Icons.school_outlined,
+                            color: colors.primary,
+                            fill: colors.selected,
+                            onTap: () {
+                              _rate(VocabStatus.learning);
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          _buildRatingButton(
+                            label: 'Sudah hafal',
+                            icon: Icons.check_circle_outline,
+                            color: colors.success,
+                            fill: colors.successBackground,
+                            onTap: () {
+                              _rate(VocabStatus.mastered);
+                            },
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
-              )
-            : _finished
-                ? _buildCompleted()
-                : SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.all(22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Text(
-                              'Kartu ${_index + 1} dari $total',
-                              style: TextStyle(
-                                color: colors.muted,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '${(progress * 100).round()}%',
-                              style: TextStyle(
-                                color: colors.primary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: LinearProgressIndicator(
-                            value: progress,
-                            minHeight: 8,
-                            color: colors.primary,
-                            backgroundColor: colors.border,
-                          ),
-                        ),
-                        const SizedBox(height: 30),
-                        _buildReviewCard(widget.cards[_index]),
-                        const SizedBox(height: 30),
-                        if (!_revealed)
-                          SizedBox(
-                            width: double.infinity,
-                            height: 53,
-                            child: ElevatedButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () {
-                                      setState(() {
-                                        _revealed = true;
-                                      });
-                                    },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: colors.brandPrimary,
-                                foregroundColor: colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                              ),
-                              child: const Text(
-                                'Lihat jawaban',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          )
-                        else ...[
-                          Center(
-                            child: Text(
-                              'Seberapa baik kamu mengingatnya?',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: colors.ink,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-                          Row(
-                            children: [
-                              _buildRatingButton(
-                                label: 'Belum hafal',
-                                icon: Icons.refresh_rounded,
-                                color: colors.warning,
-                                fill: colors.warningBackground,
-                                onTap: () {
-                                  _rate(VocabStatus.review);
-                                },
-                              ),
-                              const SizedBox(width: 10),
-                              _buildRatingButton(
-                                label: 'Masih belajar',
-                                icon: Icons.school_outlined,
-                                color: colors.primary,
-                                fill: colors.selected,
-                                onTap: () {
-                                  _rate(VocabStatus.learning);
-                                },
-                              ),
-                              const SizedBox(width: 10),
-                              _buildRatingButton(
-                                label: 'Sudah hafal',
-                                icon: Icons.check_circle_outline,
-                                color: colors.success,
-                                fill: colors.successBackground,
-                                onTap: () {
-                                  _rate(VocabStatus.mastered);
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+        ),
       ),
     );
   }
