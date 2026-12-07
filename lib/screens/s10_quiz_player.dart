@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../nav.dart';
+import '../services/settings_store.dart';
 import '../theme/theme_extensions.dart';
 import '../widgets/bottom_nav.dart';
 
@@ -21,6 +24,17 @@ import 's11_quiz_result.dart';
 // 7. Tidak menggunakan data dummy.
 // 8. Font mengikuti tema global LastSeen.
 // 9. Mendukung Light Mode dan Dark Mode.
+//
+// UPDATE:
+// - Scroll otomatis saat pergantian pertanyaan.
+// - Haptic feedback mengikuti SettingsStore.
+// - Validasi pilihan A, B, C, D.
+// - Pencegahan interaksi ketika dialog terbuka.
+// - Dialog keluar mendukung scroll.
+// - Aksesibilitas jawaban benar dan salah.
+// - Pencegahan penyelesaian Quiz ganda.
+//
+// Desain utama tetap dipertahankan.
 // ==============================================
 
 // ==============================================
@@ -105,19 +119,14 @@ class QuizQuestionGenerator {
   const QuizQuestionGenerator._();
 
   static String _normalize(String text) {
-    return text.trim().toLowerCase().replaceAll(
-          RegExp(r'\s+'),
-          ' ',
-        );
+    return text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
   }
 
   // Mengambil materi valid.
   // Kata yang memiliki arti berbeda dalam
   // sumber yang sama dilewati agar tidak ambigu.
 
-  static List<QuizMaterial> prepareMaterials(
-    List<QuizMaterial> materials,
-  ) {
+  static List<QuizMaterial> prepareMaterials(List<QuizMaterial> materials) {
     final grouped = <String, List<QuizMaterial>>{};
 
     for (final material in materials) {
@@ -130,17 +139,10 @@ class QuizQuestionGenerator {
 
       final key = _normalize(english);
 
-      grouped.putIfAbsent(
-        key,
-        () => <QuizMaterial>[],
-      );
+      grouped.putIfAbsent(key, () => <QuizMaterial>[]);
 
       grouped[key]!.add(
-        QuizMaterial(
-          id: material.id,
-          english: english,
-          indonesia: indonesia,
-        ),
+        QuizMaterial(id: material.id, english: english, indonesia: indonesia),
       );
     }
 
@@ -148,11 +150,7 @@ class QuizQuestionGenerator {
 
     for (final group in grouped.values) {
       final meanings = group
-          .map(
-            (material) => _normalize(
-              material.indonesia,
-            ),
-          )
+          .map((material) => _normalize(material.indonesia))
           .toSet();
 
       // Jangan membuat pertanyaan ambigu.
@@ -167,17 +165,19 @@ class QuizQuestionGenerator {
     return valid;
   }
 
-  static int availableQuestionCount(
-    List<QuizMaterial> materials,
-  ) {
+  // ============================================
+  // JUMLAH SOAL YANG DAPAT DIBUAT
+  //
+  // Gunakan fungsi ini saat integrasi S09
+  // agar jumlah materi yang ditampilkan
+  // berdasarkan materi valid.
+  // ============================================
+
+  static int availableQuestionCount(List<QuizMaterial> materials) {
     final valid = prepareMaterials(materials);
 
     final uniqueMeanings = valid
-        .map(
-          (material) => _normalize(
-            material.indonesia,
-          ),
-        )
+        .map((material) => _normalize(material.indonesia))
         .toSet();
 
     // Dibutuhkan minimal empat arti berbeda
@@ -190,6 +190,10 @@ class QuizQuestionGenerator {
     return valid.length;
   }
 
+  // ============================================
+  // MEMBUAT PERTANYAAN
+  // ============================================
+
   static List<QuizQuestion> generate({
     required List<QuizMaterial> materials,
     required QuizSetupSelection selection,
@@ -198,17 +202,20 @@ class QuizQuestionGenerator {
     final rng = random ?? Random();
 
     if (selection.questionCount <= 0) {
-      throw ArgumentError(
-        'Jumlah soal harus lebih dari nol.',
-      );
+      throw ArgumentError('Jumlah soal harus lebih dari nol.');
+    }
+
+    // Phrasebook harus memiliki topik.
+
+    if (selection.source == QuizSource.phrasebook &&
+        (selection.topicId == null || selection.topicId!.trim().isEmpty)) {
+      throw ArgumentError('Topik Phrasebook belum dipilih.');
     }
 
     final valid = prepareMaterials(materials);
 
     if (valid.length < selection.questionCount) {
-      throw StateError(
-        'Materi soal tidak mencukupi.',
-      );
+      throw StateError('Materi soal tidak mencukupi.');
     }
 
     // Arti unik untuk membuat pengecoh.
@@ -223,37 +230,31 @@ class QuizQuestionGenerator {
     }
 
     if (meanings.length < 4) {
-      throw StateError(
-        'Diperlukan minimal empat arti yang berbeda.',
-      );
+      throw StateError('Diperlukan minimal empat arti yang berbeda.');
     }
 
     final shuffledMaterials = List<QuizMaterial>.of(valid)..shuffle(rng);
 
-    final selectedMaterials =
-        shuffledMaterials.take(selection.questionCount).toList();
+    final selectedMaterials = shuffledMaterials
+        .take(selection.questionCount)
+        .toList();
 
     final questions = <QuizQuestion>[];
 
     const letters = ['A', 'B', 'C', 'D'];
 
     for (final material in selectedMaterials) {
-      final correctMeaning = _normalize(
-        material.indonesia,
-      );
+      final correctMeaning = _normalize(material.indonesia);
 
-      final distractors = meanings.entries
-          .where(
-            (entry) => entry.key != correctMeaning,
-          )
-          .map((entry) => entry.value)
-          .toList()
+      final distractors =
+          meanings.entries
+              .where((entry) => entry.key != correctMeaning)
+              .map((entry) => entry.value)
+              .toList()
+            ..shuffle(rng);
+
+      final options = <String>[material.indonesia, ...distractors.take(3)]
         ..shuffle(rng);
-
-      final options = <String>[
-        material.indonesia,
-        ...distractors.take(3),
-      ]..shuffle(rng);
 
       final answers = <(String, String)>[];
 
@@ -271,9 +272,7 @@ class QuizQuestionGenerator {
       }
 
       if (correctLetter == null) {
-        throw StateError(
-          'Jawaban benar tidak ditemukan.',
-        );
+        throw StateError('Jawaban benar tidak ditemukan.');
       }
 
       questions.add(
@@ -325,27 +324,30 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   AppThemeColors get colors => context.appColors;
 
   // ==========================================
+  // SCROLL CONTROLLER
+  //
+  // Mengembalikan halaman ke posisi atas
+  // ketika pengguna melanjutkan pertanyaan.
+  // ==========================================
+
+  final ScrollController _scrollController = ScrollController();
+
+  // ==========================================
   // TYPOGRAPHY
   // ==========================================
 
   TextStyle get pageTitleStyle => TextStyle(
-        color: colors.ink,
-        fontSize: 27,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.9,
-      );
+    color: colors.ink,
+    fontSize: 27,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.9,
+  );
 
-  TextStyle get subtitleStyle => TextStyle(
-        color: colors.muted,
-        fontSize: 13,
-        height: 1.4,
-      );
+  TextStyle get subtitleStyle =>
+      TextStyle(color: colors.muted, fontSize: 13, height: 1.4);
 
-  TextStyle get itemTitleStyle => TextStyle(
-        color: colors.ink,
-        fontSize: 15,
-        fontWeight: FontWeight.w800,
-      );
+  TextStyle get itemTitleStyle =>
+      TextStyle(color: colors.ink, fontSize: 15, fontWeight: FontWeight.w800);
 
   // ==========================================
   // DATA SESI QUIZ
@@ -405,6 +407,32 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
     return (_answeredCount / _total).clamp(0.0, 1.0).toDouble();
   }
 
+  // ==========================================
+  // VALIDASI INTERAKSI
+  // ==========================================
+
+  bool get _interactionLocked {
+    return _finishing || _confirmingExit || _allowExit;
+  }
+
+  bool get _canSelectAnswer {
+    return _hasQuestions &&
+        _sessionError == null &&
+        !_hasAnswered &&
+        !_interactionLocked;
+  }
+
+  bool get _canContinue {
+    return _hasQuestions &&
+        _sessionError == null &&
+        _hasAnswered &&
+        !_interactionLocked;
+  }
+
+  // ==========================================
+  // LABEL SUMBER MATERI
+  // ==========================================
+
   String get _sourceLabel {
     final source = widget.selection?.source;
 
@@ -440,9 +468,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
           word: question.word,
           meaning: question.meaning,
           correct: question.correct,
-          answers: List.unmodifiable(
-            question.answers,
-          ),
+          answers: List.unmodifiable(question.answers),
         ),
       ),
     );
@@ -451,7 +477,35 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   }
 
   // ==========================================
+  // DISPOSE
+  // ==========================================
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+
+    super.dispose();
+  }
+
+  // ==========================================
+  // NORMALISASI TEKS
+  // ==========================================
+
+  String _normalize(String text) {
+    return text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  // ==========================================
   // VALIDASI SESI
+  //
+  // Memastikan:
+  // - Materi tidak kosong.
+  // - Jumlah sesuai konfigurasi S09.
+  // - Pertanyaan memiliki teks.
+  // - Jawaban berjumlah empat.
+  // - Label harus A, B, C, D.
+  // - Tidak ada pilihan jawaban ganda.
+  // - Hanya terdapat satu jawaban benar.
   // ==========================================
 
   void _validateSession() {
@@ -461,14 +515,26 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       return;
     }
 
-    final expectedCount = widget.selection?.questionCount;
+    final selection = widget.selection;
+
+    final expectedCount = selection?.questionCount;
 
     if (expectedCount != null && expectedCount != _questions.length) {
-      _sessionError = 'Jumlah soal tidak sesuai '
+      _sessionError =
+          'Jumlah soal tidak sesuai '
           'dengan konfigurasi quiz.';
 
       return;
     }
+
+    if (selection?.source == QuizSource.phrasebook &&
+        (selection?.topicId == null || selection!.topicId!.trim().isEmpty)) {
+      _sessionError = 'Topik Phrasebook belum tersedia.';
+
+      return;
+    }
+
+    const expectedLetters = {'A', 'B', 'C', 'D'};
 
     for (final question in _questions) {
       if (question.prompt.trim().isEmpty || question.answers.length != 4) {
@@ -480,25 +546,22 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       final letters = question.answers.map((answer) => answer.$1).toSet();
 
       final uniqueAnswers = question.answers
-          .map(
-            (answer) => answer.$2.trim().toLowerCase().replaceAll(
-                  RegExp(r'\s+'),
-                  ' ',
-                ),
-          )
+          .map((answer) => _normalize(answer.$2))
           .toSet();
 
       final correctCount = question.answers
-          .where(
-            (answer) => answer.$1 == question.correct,
-          )
+          .where((answer) => answer.$1 == question.correct)
           .length;
 
       final hasEmptyAnswer = question.answers.any(
         (answer) => answer.$1.trim().isEmpty || answer.$2.trim().isEmpty,
       );
 
-      if (letters.length != 4 ||
+      final validLetters =
+          letters.length == expectedLetters.length &&
+          letters.containsAll(expectedLetters);
+
+      if (!validLetters ||
           uniqueAnswers.length != 4 ||
           correctCount != 1 ||
           hasEmptyAnswer) {
@@ -506,7 +569,71 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
 
         return;
       }
+
+      // Jika arti asli diberikan, pastikan
+      // jawaban benar sesuai dengan arti tersebut.
+
+      if (question.meaning.trim().isNotEmpty &&
+          _normalize(question.meaning) != _normalize(question.correctAnswer)) {
+        _sessionError =
+            'Jawaban benar tidak sesuai '
+            'dengan materi soal.';
+
+        return;
+      }
     }
+  }
+
+  // ==========================================
+  // HAPTIC FEEDBACK
+  //
+  // Mengikuti pengaturan pengguna.
+  //
+  // Jawaban benar: getaran ringan.
+  // Jawaban salah: getaran sedang.
+  //
+  // Kegagalan getaran tidak mengganggu Quiz.
+  // ==========================================
+
+  Future<void> _playAnswerFeedback({required bool correct}) async {
+    if (!SettingsStore.notifier.value.hapticFeedback) {
+      return;
+    }
+
+    try {
+      if (correct) {
+        await HapticFeedback.lightImpact();
+      } else {
+        await HapticFeedback.mediumImpact();
+      }
+    } catch (error) {
+      debugPrint('Haptic feedback Quiz tidak tersedia: $error');
+    }
+  }
+
+  // ==========================================
+  // SCROLL KE ATAS
+  //
+  // Tunggu tampilan soal baru selesai dibangun.
+  //
+  // Menggunakan jumpTo agar pengguna langsung
+  // melihat pertanyaan berikutnya.
+  // ==========================================
+
+  void _scrollToTop() {
+    final questionIndex = _index;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _finishing ||
+          _allowExit ||
+          questionIndex != _index ||
+          !_scrollController.hasClients) {
+        return;
+      }
+
+      _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    });
   }
 
   // ==========================================
@@ -514,29 +641,28 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // ==========================================
 
   void _selectAnswer(String option) {
-    if (_hasAnswered ||
-        _finishing ||
-        _confirmingExit ||
-        _sessionError != null) {
+    if (!_canSelectAnswer) {
       return;
     }
 
-    final validOption = _question.answers.any(
-      (answer) => answer.$1 == option,
-    );
+    final validOption = _question.answers.any((answer) => answer.$1 == option);
 
     if (!validOption) return;
+
+    final correct = option == _question.correct;
 
     setState(() {
       _selected = option;
 
       _answerHistory.add(
-        QuizAnswerRecord(
-          question: _question,
-          selectedAnswer: option,
-        ),
+        QuizAnswerRecord(question: _question, selectedAnswer: option),
       );
     });
+
+    // Getaran dijalankan setelah jawaban
+    // berhasil dicatat.
+
+    unawaited(_playAnswerFeedback(correct: correct));
   }
 
   // ==========================================
@@ -547,8 +673,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
     return _answerHistory.where((answer) => !answer.isCorrect).map((answer) {
       final question = answer.question;
 
-      final word =
-          question.word.trim().isEmpty ? question.prompt : question.word;
+      final word = question.word.trim().isEmpty
+          ? question.prompt
+          : question.word;
 
       return '$word = ${question.correctAnswer}';
     }).toList();
@@ -559,7 +686,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // ==========================================
 
   void _nextQuestion() {
-    if (!_hasAnswered || _finishing || _confirmingExit) {
+    if (!_canContinue) {
       return;
     }
 
@@ -573,52 +700,89 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       _index++;
       _selected = null;
     });
+
+    // Kembali ke atas setelah soal berubah.
+
+    _scrollToTop();
   }
 
   // ==========================================
   // SELESAIKAN QUIZ
+  //
+  // Quiz hanya dapat diselesaikan apabila
+  // seluruh pertanyaan telah dijawab.
+  //
+  // Skor berasal dari jawaban aktual.
   // ==========================================
 
   void _finishQuiz() {
-    if (_finishing || _answeredCount != _total) {
+    if (_interactionLocked ||
+        _sessionError != null ||
+        !_hasQuestions ||
+        !_isLast ||
+        !_hasAnswered ||
+        _answeredCount != _total) {
       return;
     }
 
     final score = _score;
     final total = _total;
-    final wrongWords = _getWrongWords();
+
+    final wrongWords = List<String>.unmodifiable(_getWrongWords());
 
     setState(() {
       _finishing = true;
       _allowExit = true;
     });
 
-    // Gunakan pushReplacement agar sesi
-    // yang selesai tidak dapat dijawab ulang.
+    try {
+      // Gunakan pushReplacement agar sesi
+      // yang selesai tidak dapat dijawab ulang.
 
-    Navigator.of(context).pushReplacement<void, void>(
-      MaterialPageRoute<void>(
-        builder: (_) => S11QuizResult(
-          score: score,
-          total: total,
-          wrongWords: wrongWords,
+      Navigator.of(context).pushReplacement<void, void>(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              S11QuizResult(score: score, total: total, wrongWords: wrongWords),
         ),
-      ),
-    );
+      );
+    } catch (error) {
+      debugPrint('Gagal membuka hasil Quiz: $error');
+
+      if (!mounted) return;
+
+      setState(() {
+        _finishing = false;
+        _allowExit = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Hasil Quiz belum dapat dibuka. '
+            'Silakan coba lagi.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   // ==========================================
   // KONFIRMASI KELUAR QUIZ
+  //
+  // Mencegah dialog ganda.
+  // Mengunci pilihan jawaban dan tombol Lanjut.
+  // Mendukung scroll pada layar kecil.
   // ==========================================
 
-  Future<void> _requestExit({
-    int? targetTab,
-  }) async {
-    if (_confirmingExit || _finishing) {
+  Future<void> _requestExit({int? targetTab}) async {
+    if (!mounted || _interactionLocked) {
       return;
     }
 
-    _confirmingExit = true;
+    setState(() {
+      _confirmingExit = true;
+    });
 
     try {
       final shouldExit = await showDialog<bool>(
@@ -630,15 +794,16 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
           return AlertDialog(
             backgroundColor: dialogColors.surface,
             surfaceTintColor: dialogColors.transparent,
+
+            // Mencegah overflow pada layar kecil.
+            scrollable: true,
+
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(28),
             ),
-            contentPadding: const EdgeInsets.fromLTRB(
-              24,
-              24,
-              24,
-              10,
-            ),
+
+            contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 10),
+
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -655,7 +820,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                     size: 30,
                   ),
                 ),
+
                 const SizedBox(height: 18),
+
                 Text(
                   'Keluar dari Quiz?',
                   textAlign: TextAlign.center,
@@ -666,7 +833,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                     letterSpacing: -0.4,
                   ),
                 ),
+
                 const SizedBox(height: 10),
+
                 Text(
                   'Sesi quiz belum selesai. '
                   'Jawaban pada sesi ini '
@@ -678,7 +847,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                     height: 1.5,
                   ),
                 ),
+
                 const SizedBox(height: 20),
+
                 SizedBox(
                   width: double.infinity,
                   height: 48,
@@ -703,7 +874,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                     ),
                   ),
                 ),
+
                 const SizedBox(height: 5),
+
                 TextButton(
                   onPressed: () {
                     Navigator.of(dialogContext).pop(true);
@@ -748,8 +921,34 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       } else {
         openTab(context, 2);
       }
+    } catch (error) {
+      debugPrint('Gagal keluar dari Quiz: $error');
+
+      if (mounted) {
+        setState(() {
+          _allowExit = false;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak dapat keluar dari Quiz.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     } finally {
-      _confirmingExit = false;
+      if (mounted) {
+        setState(() {
+          _confirmingExit = false;
+
+          // Jika route masih aktif, izinkan
+          // pengguna melanjutkan sesi kembali.
+
+          if (ModalRoute.of(context)?.isCurrent == true) {
+            _allowExit = false;
+          }
+        });
+      }
     }
   }
 
@@ -758,6 +957,8 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // ==========================================
 
   void _backToSetup() {
+    if (_interactionLocked) return;
+
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     } else {
@@ -770,12 +971,12 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // ==========================================
 
   List<BoxShadow> get _cardShadow => [
-        BoxShadow(
-          color: colors.muted.withValues(alpha: 0.10),
-          blurRadius: 20,
-          offset: const Offset(0, 7),
-        ),
-      ];
+    BoxShadow(
+      color: colors.muted.withValues(alpha: 0.10),
+      blurRadius: 20,
+      offset: const Offset(0, 7),
+    ),
+  ];
 
   // ==========================================
   // HEADER SMART QUIZ
@@ -789,11 +990,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
           color: colors.surface,
           borderRadius: BorderRadius.circular(18),
           elevation: 2,
-          shadowColor: colors.muted.withValues(
-            alpha: 0.09,
-          ),
+          shadowColor: colors.muted.withValues(alpha: 0.09),
           child: InkWell(
-            onTap: _finishing
+            onTap: _interactionLocked
                 ? null
                 : () {
                     if (_sessionError != null) {
@@ -821,11 +1020,10 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Smart Quiz',
-                style: pageTitleStyle,
-              ),
+              Text('Smart Quiz', style: pageTitleStyle),
+
               const SizedBox(height: 4),
+
               Text(
                 _sourceLabel,
                 maxLines: 2,
@@ -839,35 +1037,32 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         // ==================================
         // SKOR QUIZ
         // ==================================
-
         if (_hasQuestions && _sessionError == null)
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 13,
-              vertical: 10,
-            ),
-            decoration: BoxDecoration(
-              color: colors.selected,
-              borderRadius: BorderRadius.circular(19),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.stars_rounded,
-                  color: colors.primary,
-                  size: 19,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  '$_score',
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
+          Semantics(
+            label: 'Skor $_score',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+              decoration: BoxDecoration(
+                color: colors.selected,
+                borderRadius: BorderRadius.circular(19),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.stars_rounded, color: colors.primary, size: 19),
+
+                  const SizedBox(width: 5),
+
+                  Text(
+                    '$_score',
+                    style: TextStyle(
+                      color: colors.primary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
       ],
@@ -884,9 +1079,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: colors.border,
-        ),
+        border: Border.all(color: colors.border),
         boxShadow: _cardShadow,
       ),
       child: Column(
@@ -894,12 +1087,8 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  'Progress Quiz',
-                  style: itemTitleStyle,
-                ),
-              ),
+              Expanded(child: Text('Progress Quiz', style: itemTitleStyle)),
+
               Text(
                 '$_answeredCount / $_total',
                 style: TextStyle(
@@ -910,17 +1099,14 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
               ),
             ],
           ),
+
           const SizedBox(height: 13),
+
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
             child: TweenAnimationBuilder<double>(
-              tween: Tween<double>(
-                begin: 0,
-                end: _progress,
-              ),
-              duration: const Duration(
-                milliseconds: 350,
-              ),
+              tween: Tween<double>(begin: 0, end: _progress),
+              duration: const Duration(milliseconds: 350),
               curve: Curves.easeOutCubic,
               builder: (context, value, child) {
                 final progressColors = context.appColors;
@@ -928,6 +1114,8 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                 return LinearProgressIndicator(
                   value: value,
                   minHeight: 9,
+                  semanticsLabel: 'Progres Quiz',
+                  semanticsValue: '$_answeredCount dari $_total soal',
                   backgroundColor: progressColors.selected,
                   valueColor: AlwaysStoppedAnimation<Color>(
                     progressColors.primary,
@@ -936,51 +1124,59 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
               },
             ),
           ),
+
           const SizedBox(height: 15),
-          Row(
+
+          Wrap(
+            spacing: 17,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // ==================================
               // JUMLAH JAWABAN BENAR
               // ==================================
 
-              Icon(
-                Icons.check_circle_rounded,
-                color: colors.success,
-                size: 17,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.check_circle_rounded,
+                    color: colors.success,
+                    size: 17,
+                  ),
+
+                  const SizedBox(width: 6),
+
+                  Text(
+                    '$_score benar',
+                    style: TextStyle(
+                      color: colors.success,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
-
-              const SizedBox(width: 6),
-
-              Text(
-                '$_score benar',
-                style: TextStyle(
-                  color: colors.success,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-
-              const SizedBox(width: 17),
 
               // ==================================
               // JUMLAH JAWABAN SALAH
               // ==================================
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.cancel_rounded, color: colors.error, size: 17),
 
-              Icon(
-                Icons.cancel_rounded,
-                color: colors.error,
-                size: 17,
-              ),
+                  const SizedBox(width: 6),
 
-              const SizedBox(width: 6),
-
-              Text(
-                '$_wrongCount salah',
-                style: TextStyle(
-                  color: colors.error,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
+                  Text(
+                    '$_wrongCount salah',
+                    style: TextStyle(
+                      color: colors.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -994,8 +1190,9 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // ==========================================
 
   Widget _buildQuestionCard() {
-    final displayWord =
-        _question.word.trim().isEmpty ? _question.prompt : _question.word;
+    final displayWord = _question.word.trim().isEmpty
+        ? _question.prompt
+        : _question.word;
 
     return Container(
       width: double.infinity,
@@ -1005,9 +1202,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
-            color: colors.brandSecondary.withValues(
-              alpha: 0.20,
-            ),
+            color: colors.brandSecondary.withValues(alpha: 0.20),
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
@@ -1026,9 +1221,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
               width: 195,
               height: 195,
               decoration: BoxDecoration(
-                color: colors.white.withValues(
-                  alpha: 0.08,
-                ),
+                color: colors.white.withValues(alpha: 0.08),
                 shape: BoxShape.circle,
               ),
             ),
@@ -1037,7 +1230,6 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
           // ==================================
           // DEKORASI LINGKARAN BAWAH
           // ==================================
-
           Positioned(
             bottom: -90,
             left: -45,
@@ -1045,9 +1237,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
               width: 190,
               height: 190,
               decoration: BoxDecoration(
-                color: colors.white.withValues(
-                  alpha: 0.05,
-                ),
+                color: colors.white.withValues(alpha: 0.05),
                 shape: BoxShape.circle,
               ),
             ),
@@ -1060,29 +1250,33 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.white.withValues(
-                          alpha: 0.18,
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
                         ),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        'PERTANYAAN ${_index + 1}'
-                        ' / $_total',
-                        style: TextStyle(
-                          color: colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
+                        decoration: BoxDecoration(
+                          color: colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'PERTANYAAN ${_index + 1}'
+                          ' / $_total',
+                          style: TextStyle(
+                            color: colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
                         ),
                       ),
                     ),
+
+                    const SizedBox(width: 8),
+
                     const Spacer(),
+
                     Icon(
                       Icons.auto_awesome_rounded,
                       color: colors.white,
@@ -1090,20 +1284,22 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                     ),
                   ],
                 ),
+
                 const SizedBox(height: 22),
+
                 if (_question.word.trim().isNotEmpty) ...[
                   Text(
                     _question.prompt,
                     style: TextStyle(
-                      color: colors.white.withValues(
-                        alpha: 0.88,
-                      ),
+                      color: colors.white.withValues(alpha: 0.88),
                       fontSize: 13,
                       height: 1.4,
                     ),
                   ),
+
                   const SizedBox(height: 12),
                 ],
+
                 Text(
                   displayWord,
                   style: TextStyle(
@@ -1114,13 +1310,13 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                     height: 1.25,
                   ),
                 ),
+
                 const SizedBox(height: 16),
+
                 Text(
                   'ENGLISH → INDONESIA',
                   style: TextStyle(
-                    color: colors.white.withValues(
-                      alpha: 0.82,
-                    ),
+                    color: colors.white.withValues(alpha: 0.82),
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.5,
@@ -1138,9 +1334,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // PILIHAN JAWABAN
   // ==========================================
 
-  Widget _buildAnswerTile(
-    (String, String) answer,
-  ) {
+  Widget _buildAnswerTile((String, String) answer) {
     final (letter, label) = answer;
 
     final revealed = _hasAnswered;
@@ -1148,6 +1342,8 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
     final isCorrect = letter == _question.correct;
 
     final isSelected = letter == _selected;
+
+    final enabled = _canSelectAnswer;
 
     // ======================================
     // WARNA DEFAULT PILIHAN JAWABAN
@@ -1163,6 +1359,8 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
 
     IconData? trailingIcon;
     Color trailingColor = colors.muted;
+
+    String semanticLabel = 'Pilihan $letter, $label';
 
     // ======================================
     // JAWABAN BENAR
@@ -1182,12 +1380,16 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       trailingIcon = Icons.check_circle_rounded;
 
       trailingColor = colors.success;
-    }
 
+      semanticLabel = '$semanticLabel, jawaban benar';
+
+      if (isSelected) {
+        semanticLabel = '$semanticLabel, jawaban yang dipilih';
+      }
+    }
     // ======================================
     // JAWABAN SALAH
     // ======================================
-
     else if (revealed && isSelected) {
       cardColor = colors.errorBackground;
 
@@ -1202,31 +1404,26 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
       trailingIcon = Icons.cancel_rounded;
 
       trailingColor = colors.error;
+
+      semanticLabel = '$semanticLabel, jawaban yang dipilih, salah';
     }
 
     return Padding(
-      padding: const EdgeInsets.only(
-        bottom: 11,
-      ),
+      padding: const EdgeInsets.only(bottom: 11),
       child: Semantics(
         button: true,
         selected: isSelected,
-        enabled: !revealed && !_finishing,
-        label: 'Pilihan $letter, $label',
+        enabled: enabled,
+        label: semanticLabel,
         child: Material(
           color: cardColor,
           borderRadius: BorderRadius.circular(22),
           child: InkWell(
-            onTap: revealed || _finishing ? null : () => _selectAnswer(letter),
+            onTap: enabled ? () => _selectAnswer(letter) : null,
             borderRadius: BorderRadius.circular(22),
             child: AnimatedContainer(
-              duration: const Duration(
-                milliseconds: 180,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 14,
-              ),
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
@@ -1241,9 +1438,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                   // ==================================
 
                   AnimatedContainer(
-                    duration: const Duration(
-                      milliseconds: 180,
-                    ),
+                    duration: const Duration(milliseconds: 180),
                     width: 43,
                     height: 43,
                     alignment: Alignment.center,
@@ -1266,7 +1461,6 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                   // ==================================
                   // TEKS JAWABAN
                   // ==================================
-
                   Expanded(
                     child: Text(
                       label,
@@ -1284,13 +1478,8 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                   // ==================================
                   // IKON STATUS JAWABAN
                   // ==================================
-
                   if (trailingIcon != null)
-                    Icon(
-                      trailingIcon,
-                      color: trailingColor,
-                      size: 25,
-                    )
+                    Icon(trailingIcon, color: trailingColor, size: 25)
                   else
                     Icon(
                       Icons.radio_button_unchecked_rounded,
@@ -1308,6 +1497,11 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
 
   // ==========================================
   // FEEDBACK JAWABAN
+  //
+  // Menampilkan jawaban benar secara langsung.
+  //
+  // LiveRegion membantu pembaca layar
+  // membaca feedback setelah pengguna memilih.
   // ==========================================
 
   Widget _buildFeedbackCard() {
@@ -1317,75 +1511,75 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
 
     final bg = correct ? colors.successBackground : colors.errorBackground;
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: color.withValues(
-            alpha: 0.20,
-          ),
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(17),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: color.withValues(alpha: 0.20)),
         ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 45,
-            height: 45,
-            decoration: BoxDecoration(
-              color: color.withValues(
-                alpha: 0.13,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 45,
+              height: 45,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.13),
+                shape: BoxShape.circle,
               ),
-              shape: BoxShape.circle,
+              child: Icon(
+                correct ? Icons.check_rounded : Icons.close_rounded,
+                color: color,
+                size: 27,
+              ),
             ),
-            child: Icon(
-              correct ? Icons.check_rounded : Icons.close_rounded,
-              color: color,
-              size: 27,
-            ),
-          ),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  correct ? 'Jawaban benar!' : 'Belum tepat',
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                if (!correct)
+
+            const SizedBox(width: 13),
+
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    'Jawaban yang benar:',
+                    correct ? 'Jawaban benar!' : 'Belum tepat',
                     style: TextStyle(
-                      color: colors.muted,
-                      fontSize: 12,
+                      color: color,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                if (!correct) const SizedBox(height: 5),
-                Text(
-                  _question.word.trim().isEmpty
-                      ? _question.correctAnswer
-                      : '${_question.word} = '
-                          '${_question.correctAnswer}',
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    height: 1.5,
+
+                  const SizedBox(height: 6),
+
+                  if (!correct)
+                    Text(
+                      'Jawaban yang benar:',
+                      style: TextStyle(color: colors.muted, fontSize: 12),
+                    ),
+
+                  if (!correct) const SizedBox(height: 5),
+
+                  Text(
+                    _question.word.trim().isEmpty
+                        ? _question.correctAnswer
+                        : '${_question.word} = '
+                              '${_question.correctAnswer}',
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      height: 1.5,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1395,55 +1589,65 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
   // ==========================================
 
   Widget _buildNextButton() {
-    final enabled = _hasAnswered && !_finishing;
+    final enabled = _canContinue;
 
-    return AnimatedContainer(
-      duration: const Duration(
-        milliseconds: 180,
-      ),
-      width: double.infinity,
-      height: 57,
-      decoration: BoxDecoration(
-        gradient: enabled ? colors.primaryGradient : null,
-        color: enabled ? null : colors.border,
-        borderRadius: BorderRadius.circular(30),
-        boxShadow: enabled
-            ? [
-                BoxShadow(
-                  color: colors.brandSecondary.withValues(
-                    alpha: 0.22,
-                  ),
-                  blurRadius: 20,
-                  offset: const Offset(0, 9),
-                ),
-              ]
-            : null,
-      ),
-      child: Material(
-        color: colors.transparent,
-        borderRadius: BorderRadius.circular(30),
-        child: InkWell(
-          onTap: enabled ? _nextQuestion : null,
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: double.infinity,
+        height: 57,
+        decoration: BoxDecoration(
+          gradient: enabled ? colors.primaryGradient : null,
+          color: enabled ? null : colors.border,
           borderRadius: BorderRadius.circular(30),
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _isLast ? 'Selesai Quiz' : 'Lanjut',
-                  style: TextStyle(
-                    color: enabled ? colors.white : colors.muted,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+          boxShadow: enabled
+              ? [
+                  BoxShadow(
+                    color: colors.brandSecondary.withValues(alpha: 0.22),
+                    blurRadius: 20,
+                    offset: const Offset(0, 9),
+                  ),
+                ]
+              : null,
+        ),
+        child: Material(
+          color: colors.transparent,
+          borderRadius: BorderRadius.circular(30),
+          child: InkWell(
+            onTap: enabled ? _nextQuestion : null,
+            borderRadius: BorderRadius.circular(30),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _isLast ? 'Selesai Quiz' : 'Lanjut',
+                        style: TextStyle(
+                          color: enabled ? colors.white : colors.muted,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+
+                      const SizedBox(width: 11),
+
+                      Icon(
+                        _isLast
+                            ? Icons.check_rounded
+                            : Icons.arrow_forward_rounded,
+                        color: enabled ? colors.white : colors.muted,
+                        size: 24,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 11),
-                Icon(
-                  _isLast ? Icons.check_rounded : Icons.arrow_forward_rounded,
-                  color: enabled ? colors.white : colors.muted,
-                  size: 24,
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -1469,13 +1673,11 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                 color: colors.selected,
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                Icons.quiz_outlined,
-                color: colors.primary,
-                size: 43,
-              ),
+              child: Icon(Icons.quiz_outlined, color: colors.primary, size: 43),
             ),
+
             const SizedBox(height: 23),
+
             Text(
               'Quiz belum tersedia',
               textAlign: TextAlign.center,
@@ -1486,25 +1688,31 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                 letterSpacing: -0.5,
               ),
             ),
+
             const SizedBox(height: 10),
+
             Text(
               _sessionError ?? 'Belum ada pertanyaan.',
               textAlign: TextAlign.center,
               style: subtitleStyle,
             ),
+
             const SizedBox(height: 8),
+
             Text(
               'Kembali ke Smart Quiz untuk memilih '
               'materi Kamus atau Phrasebook.',
               textAlign: TextAlign.center,
               style: subtitleStyle,
             ),
+
             const SizedBox(height: 25),
+
             SizedBox(
               width: double.infinity,
               height: 51,
               child: ElevatedButton(
-                onPressed: _backToSetup,
+                onPressed: _interactionLocked ? null : _backToSetup,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: colors.brandPrimary,
                   foregroundColor: colors.white,
@@ -1515,10 +1723,7 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
                 ),
                 child: const Text(
                   'Kembali',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                 ),
               ),
             ),
@@ -1534,13 +1739,12 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
 
   Widget _buildQuizContent() {
     return ListView(
+      controller: _scrollController,
+
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
-        20,
-        18,
-        20,
-        28,
-      ),
+
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+
       children: [
         // ==================================
         // HEADER
@@ -1553,7 +1757,6 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         // ==================================
         // PROGRESS
         // ==================================
-
         _buildProgressCard(),
 
         const SizedBox(height: 22),
@@ -1561,7 +1764,6 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         // ==================================
         // PERTANYAAN
         // ==================================
-
         _buildQuestionCard(),
 
         const SizedBox(height: 25),
@@ -1581,34 +1783,33 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         // ==================================
         // PILIHAN JAWABAN
         // ==================================
-
-        ..._question.answers.map(
-          _buildAnswerTile,
-        ),
+        ..._question.answers.map(_buildAnswerTile),
 
         // ==================================
         // FEEDBACK
         // ==================================
-
         if (_hasAnswered) ...[
           const SizedBox(height: 8),
+
           _buildFeedbackCard(),
+
           const SizedBox(height: 20),
         ] else ...[
           const SizedBox(height: 10),
+
           Text(
             'Pilih salah satu jawaban '
             'untuk melanjutkan.',
             textAlign: TextAlign.center,
             style: subtitleStyle,
           ),
+
           const SizedBox(height: 18),
         ],
 
         // ==================================
         // TOMBOL BERIKUTNYA
         // ==================================
-
         _buildNextButton(),
 
         const SizedBox(height: 8),
@@ -1628,13 +1829,15 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
 
     return PopScope(
       canPop: _allowExit || invalidSession,
+
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop || _allowExit || invalidSession) {
+        if (didPop || _allowExit || invalidSession || _interactionLocked) {
           return;
         }
 
-        _requestExit();
+        unawaited(_requestExit());
       },
+
       child: Scaffold(
         backgroundColor: colors.background,
 
@@ -1643,17 +1846,11 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
               ? Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        20,
-                        18,
-                        20,
-                        0,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
                       child: _buildHeader(),
                     ),
-                    Expanded(
-                      child: _buildEmptyState(),
-                    ),
+
+                    Expanded(child: _buildEmptyState()),
                   ],
                 )
               : _buildQuizContent(),
@@ -1665,20 +1862,17 @@ class _S10QuizPlayerState extends State<S10QuizPlayer> {
         // Hindari bottom navigation ganda.
         // SafeArea tersedia di bottom_nav.dart.
         // ======================================
-
         bottomNavigationBar: embedded
             ? null
             : BottomNav(
                 currentIndex: 2,
                 onChanged: (index) {
-                  if (_finishing) return;
+                  if (_interactionLocked) return;
 
                   if (invalidSession) {
                     openTab(context, index);
                   } else {
-                    _requestExit(
-                      targetTab: index,
-                    );
+                    unawaited(_requestExit(targetTab: index));
                   }
                 },
               ),
