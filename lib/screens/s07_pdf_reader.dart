@@ -14,7 +14,6 @@ import '../services/learning_store.dart';
 import '../services/pdf_history_store.dart';
 import '../widgets/bottom_nav.dart';
 
-import 's02_translate_home.dart';
 import 's09_quiz_setup.dart';
 
 // ==========================================
@@ -38,13 +37,36 @@ import 's09_quiz_setup.dart';
 // - Pengelolaan lifecycle dialog kosakata.
 // - Pengelolaan status audio.
 // - Pencegahan callback dokumen lama.
+// - Terjemahan langsung di PDF Reader.
+// - Callback penerjemah opsional.
+// - Tidak menggunakan terjemahan dummy.
 // ==========================================
+
+// ==========================================
+// TRANSLATION CALLBACK
+//
+// Kontrak penerjemah untuk integrasi
+// model pada tahap berikutnya.
+// ==========================================
+
+typedef PdfTranslateText = Future<String> Function(
+  String text,
+  String sourceCode,
+  String targetCode,
+);
 
 class S07PdfReader extends StatefulWidget {
   final String? filePath;
   final String? fileName;
 
-  const S07PdfReader({super.key, this.filePath, this.fileName});
+  final PdfTranslateText? translator;
+
+  const S07PdfReader({
+    super.key,
+    this.filePath,
+    this.fileName,
+    this.translator,
+  });
 
   @override
   State<S07PdfReader> createState() => _S07PdfReaderState();
@@ -95,6 +117,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   bool _speaking = false;
   bool _saving = false;
   bool _picking = false;
+  bool _translationOpen = false;
 
   // ========================================
   // AUDIO SESSION
@@ -307,7 +330,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _pickPdf() async {
-    if (_picking || _loading || _saving) return;
+    if (_picking || _loading || _saving || _translationOpen) {
+      return;
+    }
 
     // ======================================
     // VALIDASI PLATFORM
@@ -590,10 +615,22 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
   // ========================================
   // TRANSLATE SELECTED TEXT
+  //
+  // Terjemahan ditampilkan langsung melalui
+  // modal bottom sheet di PDF Reader.
+  //
+  // Tidak membuka halaman S02 Translate.
+  //
+  // Posisi halaman, zoom, dokumen dan
+  // PdfViewerController tetap dipertahankan.
+  //
+  // Tidak menghasilkan terjemahan dummy.
   // ========================================
 
   Future<void> _translateSelected() async {
-    if (!_documentReady) return;
+    if (!_documentReady || _translationOpen || _saving) {
+      return;
+    }
 
     final text = _selectedText.trim();
 
@@ -603,17 +640,51 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       return;
     }
 
-    await _stopAudio();
+    final documentVersion = _documentVersion;
 
-    if (!mounted) return;
+    // Mencegah bottom sheet terbuka berulang.
 
-    _clearSelection();
+    setState(() {
+      _translationOpen = true;
+    });
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => S02TranslateHome(initialText: text),
-      ),
-    );
+    try {
+      // Hentikan pelafalan teks asli sebelum
+      // membuka bottom sheet terjemahan.
+
+      await _stopAudio();
+
+      if (!mounted || documentVersion != _documentVersion || !_documentReady) {
+        return;
+      }
+
+      // Teks telah disimpan pada variabel lokal.
+      // Selection pada viewer dapat dibersihkan
+      // tanpa mengubah halaman dan zoom.
+
+      _clearSelection();
+
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: colors.transparent,
+        builder: (_) => _PdfTranslationSheet(
+          sourceText: text,
+          translator: widget.translator,
+        ),
+      );
+    } catch (error) {
+      debugPrint('Gagal membuka bottom sheet terjemahan: $error');
+
+      _showMessage('Terjemahan tidak dapat dibuka.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _translationOpen = false;
+        });
+      }
+    }
   }
 
   // ========================================
@@ -654,7 +725,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _saveSelected() async {
-    if (!_documentReady) return;
+    if (!_documentReady || _translationOpen) return;
 
     final text = _selectedText.trim();
 
@@ -703,7 +774,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // Digunakan ketika:
   // - Pengguna menghentikan pelafalan.
   // - Membuka PDF lain.
-  // - Membuka halaman Translate.
+  // - Membuka bottom sheet terjemahan.
   // - Membuka halaman Quiz.
   // - Keluar dari PDF Reader.
   //
@@ -743,7 +814,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       return;
     }
 
-    if (!_documentReady) return;
+    if (!_documentReady || _translationOpen) return;
 
     final text = _selectedText.trim();
 
@@ -866,7 +937,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _goBack() async {
-    if (_picking || _saving) return;
+    if (_picking || _saving || _translationOpen) return;
 
     await _stopAudio();
 
@@ -887,7 +958,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   // ========================================
 
   Future<void> _openQuiz() async {
-    if (!_documentReady) return;
+    if (!_documentReady || _translationOpen) return;
 
     await _stopAudio();
 
@@ -938,9 +1009,11 @@ class _S07PdfReaderState extends State<S07PdfReader> {
           _headerButton(
             icon: Icons.arrow_back_ios_new_rounded,
             tooltip: 'Kembali',
-            onTap: _picking || _saving ? null : _goBack,
+            onTap: _picking || _saving || _translationOpen ? null : _goBack,
           ),
+
           const SizedBox(width: 15),
+
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -956,7 +1029,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                     letterSpacing: -0.4,
                   ),
                 ),
+
                 const SizedBox(height: 4),
+
                 Text(
                   _totalPages > 0
                       ? 'PDF · $_totalPages halaman'
@@ -966,7 +1041,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               ],
             ),
           ),
+
           const SizedBox(width: 9),
+
           Material(
             color: colors.surface,
             borderRadius: BorderRadius.circular(20),
@@ -982,10 +1059,13 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                     size: 25,
                   ),
                 ),
+
                 Container(height: 25, width: 1, color: colors.border),
+
                 PopupMenuButton<String>(
                   tooltip: 'Menu PDF',
-                  enabled: !_picking && !_loading && !_saving,
+                  enabled:
+                      !_picking && !_loading && !_saving && !_translationOpen,
                   color: colors.surface,
                   icon: Icon(Icons.more_vert_rounded, color: colors.ink),
                   onSelected: (value) {
@@ -1012,15 +1092,18 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                       value: 'open',
                       child: Text('Buka PDF lain'),
                     ),
+
                     if (_documentReady) ...[
                       const PopupMenuItem(
                         value: 'zoom',
                         child: Text('Reset zoom'),
                       ),
+
                       const PopupMenuItem(
                         value: 'first',
                         child: Text('Halaman pertama'),
                       ),
+
                       const PopupMenuItem(
                         value: 'last',
                         child: Text('Halaman terakhir'),
@@ -1055,7 +1138,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
         child: Row(
           children: [
             Icon(Icons.search_rounded, color: colors.primary),
+
             const SizedBox(width: 9),
+
             Expanded(
               child: TextField(
                 controller: _searchController,
@@ -1071,12 +1156,14 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 style: TextStyle(color: colors.ink, fontSize: 13),
               ),
             ),
+
             if (result != null && result.hasResult)
               Text(
                 '${result.currentInstanceIndex}'
                 '/${result.totalInstanceCount}',
                 style: TextStyle(color: colors.muted, fontSize: 11),
               ),
+
             IconButton(
               tooltip: 'Hasil sebelumnya',
               onPressed: _documentReady && result?.hasResult == true
@@ -1084,6 +1171,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                   : null,
               icon: const Icon(Icons.keyboard_arrow_up_rounded),
             ),
+
             IconButton(
               tooltip: 'Hasil berikutnya',
               onPressed: _documentReady && result?.hasResult == true
@@ -1122,7 +1210,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             color: colors.brandPrimary,
             borderRadius: BorderRadius.circular(28),
             child: InkWell(
-              onTap: _translateSelected,
+              onTap: _translationOpen ? null : _translateSelected,
               borderRadius: BorderRadius.circular(28),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -1137,7 +1225,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                       color: colors.white,
                       size: 19,
                     ),
+
                     const SizedBox(width: 7),
+
                     Text(
                       'Terjemahkan',
                       style: TextStyle(
@@ -1151,20 +1241,23 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               ),
             ),
           ),
+
           IconButton(
             tooltip: 'Simpan kosakata',
-            onPressed: _saving ? null : _saveSelected,
+            onPressed: _saving || _translationOpen ? null : _saveSelected,
             icon: Icon(
               Icons.bookmark_border_rounded,
               color: colors.white,
               size: 22,
             ),
           ),
+
           IconButton(
             tooltip: 'Salin teks',
             onPressed: _copySelected,
             icon: Icon(Icons.copy_rounded, color: colors.white, size: 21),
           ),
+
           IconButton(
             tooltip: _speaking ? 'Hentikan audio' : 'Pelafalan',
             onPressed: _speakSelected,
@@ -1202,6 +1295,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                   : colors.white.withValues(alpha: 0.35),
             ),
           ),
+
           GestureDetector(
             onTap: _resetZoom,
             child: Text(
@@ -1213,6 +1307,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               ),
             ),
           ),
+
           IconButton(
             tooltip: 'Perbesar',
             onPressed: _zoom < 3 ? () => _changeZoom(0.25) : null,
@@ -1241,7 +1336,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
         mainAxisSize: MainAxisSize.min,
         children: [
           CircularProgressIndicator(color: colors.primary),
+
           const SizedBox(height: 14),
+
           Text(
             'Membaca dokumen PDF...',
             style: TextStyle(color: colors.muted, fontSize: 13),
@@ -1276,7 +1373,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 size: 44,
               ),
             ),
+
             const SizedBox(height: 23),
+
             Text(
               _error == null ? 'Buka dokumen PDF' : 'PDF gagal dibuka',
               textAlign: TextAlign.center,
@@ -1286,7 +1385,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                 fontWeight: FontWeight.w800,
               ),
             ),
+
             const SizedBox(height: 9),
+
             Text(
               _error ??
                   'Pilih dokumen dari perangkat untuk '
@@ -1294,7 +1395,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               textAlign: TextAlign.center,
               style: TextStyle(color: colors.muted, fontSize: 13, height: 1.5),
             ),
+
             const SizedBox(height: 25),
+
             ElevatedButton.icon(
               onPressed: _picking || _loading ? null : _pickPdf,
               icon: const Icon(Icons.folder_open_rounded),
@@ -1495,7 +1598,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             // ==================================
             // FLOATING SELECTION TOOLBAR
             // ==================================
-            if (_documentReady && _hasSelection)
+            if (_documentReady && _hasSelection && !_translationOpen)
               Positioned(
                 left: 6,
                 right: 6,
@@ -1552,7 +1655,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
           icon: Icons.chevron_left_rounded,
           onTap: _documentReady && _page > 1 ? _previousPage : null,
         ),
+
         const SizedBox(width: 9),
+
         Expanded(
           child: Column(
             children: [
@@ -1566,6 +1671,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                   fontWeight: FontWeight.w800,
                 ),
               ),
+
               SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 5,
@@ -1601,7 +1707,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
             ],
           ),
         ),
+
         const SizedBox(width: 9),
+
         _pageArrow(
           icon: Icons.chevron_right_rounded,
           onTap: _documentReady && _page < _totalPages ? _nextPage : null,
@@ -1612,10 +1720,14 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 
   // ========================================
   // TRANSLATE BUTTON
+  //
+  // Membuka bottom sheet terjemahan.
+  // Tidak membuka halaman Translate Home.
   // ========================================
 
   Widget _buildTranslateButton() {
-    final enabled = _documentReady && _hasSelection;
+    final enabled =
+        _documentReady && _hasSelection && !_translationOpen && !_saving;
 
     return Expanded(
       flex: 5,
@@ -1651,7 +1763,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
                     color: enabled ? colors.white : colors.muted,
                     size: 22,
                   ),
+
                   const SizedBox(width: 9),
+
                   Flexible(
                     child: Text(
                       'Terjemahkan terpilih',
@@ -1682,7 +1796,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
       child: SizedBox(
         height: 56,
         child: OutlinedButton(
-          onPressed: _documentReady ? _openQuiz : null,
+          onPressed: _documentReady && !_translationOpen ? _openQuiz : null,
           style: OutlinedButton.styleFrom(
             foregroundColor: colors.primary,
             side: BorderSide(
@@ -1694,12 +1808,14 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               borderRadius: BorderRadius.circular(30),
             ),
           ),
-          child: Row(
+          child: const Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.school_outlined, size: 23),
-              const SizedBox(width: 7),
-              const Flexible(
+              Icon(Icons.school_outlined, size: 23),
+
+              SizedBox(width: 7),
+
+              Flexible(
                 child: Text(
                   'Quiz',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
@@ -1741,13 +1857,19 @@ class _S07PdfReaderState extends State<S07PdfReader> {
               borderRadius: BorderRadius.circular(10),
             ),
           ),
+
           const SizedBox(height: 12),
+
           _buildPagination(),
+
           const SizedBox(height: 8),
+
           Row(
             children: [
               _buildTranslateButton(),
+
               const SizedBox(width: 11),
+
               _buildQuizButton(),
             ],
           ),
@@ -1771,8 +1893,11 @@ class _S07PdfReaderState extends State<S07PdfReader> {
         child: Column(
           children: [
             _buildHeader(),
+
             if (_searchOpen) _buildSearchBar(),
+
             Expanded(child: _buildPdfViewer()),
+
             if (_pdfFile != null && _error == null) _buildBottomPanel(),
           ],
         ),
@@ -1782,7 +1907,9 @@ class _S07PdfReaderState extends State<S07PdfReader> {
           : BottomNav(
               currentIndex: 1,
               onChanged: (index) async {
-                if (_picking || _saving) return;
+                if (_picking || _saving || _translationOpen) {
+                  return;
+                }
 
                 await _stopAudio();
 
@@ -1798,7 +1925,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
   }
 }
 
-// ==========================================
+// ==============================================
 // SAVE VOCABULARY DIALOG
 //
 // Dialog memiliki lifecycle sendiri.
@@ -1810,7 +1937,7 @@ class _S07PdfReaderState extends State<S07PdfReader> {
 // dialog benar-benar dihancurkan.
 //
 // Desain dialog asli tetap dipertahankan.
-// ==========================================
+// ==============================================
 
 class _SaveVocabularyDialog extends StatefulWidget {
   final String text;
@@ -1883,7 +2010,9 @@ class _SaveVocabularyDialogState extends State<_SaveVocabularyDialog> {
               fontWeight: FontWeight.w700,
             ),
           ),
+
           const SizedBox(height: 18),
+
           TextField(
             controller: _meaningController,
             maxLines: 3,
@@ -1902,6 +2031,7 @@ class _SaveVocabularyDialogState extends State<_SaveVocabularyDialog> {
           },
           child: const Text('Batal'),
         ),
+
         ElevatedButton(
           onPressed: _submitMeaning,
           style: ElevatedButton.styleFrom(
@@ -1911,6 +2041,686 @@ class _SaveVocabularyDialogState extends State<_SaveVocabularyDialog> {
           child: const Text('Simpan'),
         ),
       ],
+    );
+  }
+}
+
+// ==============================================
+// PDF TRANSLATION BOTTOM SHEET
+//
+// Menampilkan terjemahan langsung di
+// halaman PDF Reader.
+//
+// Tidak membuka halaman Translate Home.
+//
+// Fitur:
+// - Menampilkan teks asli.
+// - Menampilkan hasil terjemahan asli.
+// - Loading state.
+// - Error state.
+// - Retry terjemahan.
+// - Menyalin hasil terjemahan.
+// - Pelafalan Bahasa Indonesia.
+// - Autoplay sesuai SettingsStore.
+// - Menyimpan hasil ke LearningStore.
+// - Mendukung Light Mode dan Dark Mode.
+//
+// Tidak menggunakan model dummy.
+// Jika translator belum tersedia,
+// tampilkan informasi integrasi model.
+//
+// Tidak mengubah posisi halaman,
+// zoom, atau controller PDF.
+// ==============================================
+
+class _PdfTranslationSheet extends StatefulWidget {
+  final String sourceText;
+
+  final PdfTranslateText? translator;
+
+  const _PdfTranslationSheet({required this.sourceText, this.translator});
+
+  @override
+  State<_PdfTranslationSheet> createState() => _PdfTranslationSheetState();
+}
+
+class _PdfTranslationSheetState extends State<_PdfTranslationSheet> {
+  // ========================================
+  // THEME
+  // ========================================
+
+  AppThemeColors get colors => context.appColors;
+
+  // ========================================
+  // CONTROLLER
+  // ========================================
+
+  final FlutterTts _tts = FlutterTts();
+
+  // ========================================
+  // STATE
+  // ========================================
+
+  String? _result;
+
+  String? _error;
+
+  String? _feedback;
+
+  bool _loading = false;
+
+  bool _speaking = false;
+
+  bool _saving = false;
+
+  bool _saved = false;
+
+  int _audioSession = 0;
+
+  // ========================================
+  // LIFECYCLE
+  // ========================================
+
+  @override
+  void initState() {
+    super.initState();
+
+    // Terjemahan dijalankan hanya jika
+    // callback penerjemah telah tersedia.
+
+    if (widget.translator != null) {
+      _loading = true;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+
+        _loading = false;
+
+        _translate();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    // Membatalkan proses audio yang masih aktif.
+
+    _audioSession++;
+
+    _tts.stop();
+
+    super.dispose();
+  }
+
+  // ========================================
+  // TRANSLATE
+  //
+  // Menggunakan callback penerjemah asli.
+  //
+  // Bahasa sumber: English.
+  // Bahasa tujuan: Indonesia.
+  //
+  // Tidak membuat hasil terjemahan palsu.
+  // ========================================
+
+  Future<void> _translate() async {
+    final translator = widget.translator;
+
+    if (translator == null || _loading) return;
+
+    setState(() {
+      _loading = true;
+
+      _error = null;
+
+      _feedback = null;
+
+      _result = null;
+
+      _saved = false;
+    });
+
+    try {
+      final result = (await translator(widget.sourceText, 'en', 'id')).trim();
+
+      if (!mounted) return;
+
+      if (result.isEmpty) {
+        throw StateError('Hasil terjemahan kosong.');
+      }
+
+      setState(() {
+        _result = result;
+
+        _loading = false;
+      });
+
+      // Autoplay mengikuti pengaturan pengguna.
+
+      if (SettingsStore.notifier.value.autoPlayAudio) {
+        await _speak();
+      }
+    } catch (error) {
+      debugPrint('Gagal menerjemahkan teks PDF: $error');
+
+      if (mounted) {
+        setState(() {
+          _error = 'Terjemahan gagal. Silakan coba lagi.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  // ========================================
+  // COPY TRANSLATION
+  //
+  // Menyalin hasil terjemahan yang tersedia.
+  // Tidak menyalin pesan error sebagai hasil.
+  // ========================================
+
+  Future<void> _copy() async {
+    final result = _result;
+
+    if (result == null) return;
+
+    try {
+      await Clipboard.setData(ClipboardData(text: result));
+
+      if (!mounted) return;
+
+      setState(() {
+        _feedback = 'Terjemahan disalin.';
+      });
+    } catch (error) {
+      debugPrint('Gagal menyalin terjemahan PDF: $error');
+
+      if (mounted) {
+        setState(() {
+          _feedback = 'Terjemahan gagal disalin.';
+        });
+      }
+    }
+  }
+
+  // ========================================
+  // SAVE TRANSLATION TO LIBRARY
+  //
+  // Menggunakan LearningStore.
+  //
+  // Sumber dan arti menggunakan teks asli
+  // serta hasil terjemahan yang tersedia.
+  // ========================================
+
+  Future<void> _save() async {
+    final result = _result;
+
+    if (result == null || _saving || _saved) {
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+
+      _feedback = null;
+    });
+
+    try {
+      await LearningStore.addWord(word: widget.sourceText, meaning: result);
+
+      if (!mounted) return;
+
+      setState(() {
+        _saved = true;
+
+        _feedback = 'Terjemahan disimpan ke Library.';
+      });
+    } catch (error) {
+      debugPrint('Gagal menyimpan terjemahan PDF: $error');
+
+      if (mounted) {
+        setState(() {
+          _feedback = 'Gagal menyimpan atau kosakata sudah ada.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  // ========================================
+  // AUDIO SESSION
+  // ========================================
+
+  bool _active(int session) {
+    return mounted && session == _audioSession;
+  }
+
+  // ========================================
+  // SPEAK TRANSLATION
+  //
+  // Pelafalan hasil terjemahan menggunakan
+  // Bahasa Indonesia.
+  //
+  // Kecepatan mengikuti SettingsStore.
+  //
+  // Tidak memutar teks placeholder.
+  // ========================================
+
+  Future<void> _speak() async {
+    final result = _result;
+
+    if (result == null) return;
+
+    final session = ++_audioSession;
+
+    final wasSpeaking = _speaking;
+
+    setState(() {
+      _speaking = !wasSpeaking;
+    });
+
+    try {
+      await _tts.stop();
+
+      if (!_active(session) || wasSpeaking) {
+        return;
+      }
+
+      final available = await _tts.isLanguageAvailable('id-ID');
+
+      if (!_active(session)) return;
+
+      if (available != true) {
+        setState(() {
+          _feedback = 'Pelafalan Bahasa Indonesia belum tersedia.';
+        });
+
+        return;
+      }
+
+      await _tts.setLanguage('id-ID');
+
+      if (!_active(session)) return;
+
+      await _tts.setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
+
+      if (!_active(session)) return;
+
+      await _tts.setPitch(1.0);
+
+      if (!_active(session)) return;
+
+      await _tts.setVolume(1.0);
+
+      if (!_active(session)) return;
+
+      await _tts.awaitSpeakCompletion(true);
+
+      if (!_active(session)) return;
+
+      await _tts.speak(result);
+    } catch (error) {
+      debugPrint('Gagal memutar terjemahan PDF: $error');
+
+      if (_active(session)) {
+        setState(() {
+          _feedback = 'Audio gagal diputar.';
+        });
+      }
+    } finally {
+      if (_active(session)) {
+        setState(() {
+          _speaking = false;
+        });
+      }
+    }
+  }
+
+  // ========================================
+  // TRANSLATION TEXT CARD
+  // ========================================
+
+  Widget _textCard({
+    required String label,
+    required String text,
+    required Color background,
+    required Color accent,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: accent,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          SelectableText(
+            text,
+            style: TextStyle(color: colors.ink, fontSize: 15, height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ========================================
+  // ACTION BUTTON
+  // ========================================
+
+  Widget _action({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    return Expanded(
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: colors.primary,
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+          side: BorderSide(color: colors.border),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 21),
+
+            const SizedBox(height: 6),
+
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ========================================
+  // BUILD TRANSLATION SHEET
+  // ========================================
+
+  @override
+  Widget build(BuildContext context) {
+    final result = _result;
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ==================================
+              // BOTTOM SHEET HANDLE
+              // ==================================
+
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: colors.border,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 18),
+
+              // ==================================
+              // HEADER
+              // ==================================
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: colors.selected,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(Icons.translate_rounded, color: colors.primary),
+                  ),
+
+                  const SizedBox(width: 12),
+
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Hasil terjemahan',
+                          style: TextStyle(
+                            color: colors.ink,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+
+                        Text(
+                          'English → Indonesia',
+                          style: TextStyle(color: colors.muted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  IconButton(
+                    tooltip: 'Tutup',
+                    onPressed: () {
+                      Navigator.pop(context);
+                    },
+                    icon: Icon(Icons.close_rounded, color: colors.muted),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 18),
+
+              // ==================================
+              // SOURCE TEXT
+              // ==================================
+              _textCard(
+                label: 'TEKS ASLI · ENGLISH',
+                text: widget.sourceText,
+                background: colors.background,
+                accent: colors.muted,
+              ),
+
+              const SizedBox(height: 12),
+
+              // ==================================
+              // TRANSLATION RESULT
+              // ==================================
+              if (result != null)
+                _textCard(
+                  label: 'TERJEMAHAN · INDONESIA',
+                  text: result,
+                  background: colors.selected,
+                  accent: colors.primary,
+                )
+              // ==================================
+              // LOADING STATE
+              // ==================================
+              else if (_loading)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 22),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        CircularProgressIndicator(color: colors.primary),
+
+                        const SizedBox(height: 12),
+
+                        Text(
+                          'Menerjemahkan...',
+                          style: TextStyle(color: colors.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              // ==================================
+              // MODEL UNAVAILABLE / ERROR
+              // ==================================
+              else
+                _textCard(
+                  label: 'TERJEMAHAN · INDONESIA',
+                  text:
+                      _error ??
+                      'Model penerjemah belum terhubung. '
+                          'Hasil akan tersedia setelah '
+                          'integrasi.',
+                  background: colors.selected,
+                  accent: colors.primary,
+                ),
+
+              // ==================================
+              // RETRY TRANSLATION
+              // ==================================
+              if (_error != null && !_loading)
+                TextButton.icon(
+                  onPressed: _translate,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Coba lagi'),
+                ),
+
+              const SizedBox(height: 16),
+
+              // ==================================
+              // TRANSLATION ACTIONS
+              // ==================================
+              Row(
+                children: [
+                  // Salin hasil terjemahan.
+
+                  _action(
+                    icon: Icons.copy_rounded,
+                    label: 'Salin',
+                    onPressed: result == null ? null : _copy,
+                  ),
+
+                  const SizedBox(width: 8),
+
+                  // Pelafalan Bahasa Indonesia.
+                  _action(
+                    icon: _speaking
+                        ? Icons.stop_rounded
+                        : Icons.volume_up_rounded,
+                    label: _speaking ? 'Hentikan' : 'Dengarkan',
+                    onPressed: result == null ? null : _speak,
+                  ),
+
+                  const SizedBox(width: 8),
+
+                  // Simpan hasil ke Library.
+                  _action(
+                    icon: _saved
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                    label: _saved
+                        ? 'Tersimpan'
+                        : _saving
+                        ? 'Menyimpan...'
+                        : 'Simpan',
+                    onPressed: result == null || _saving || _saved
+                        ? null
+                        : _save,
+                  ),
+                ],
+              ),
+
+              // ==================================
+              // ACTION FEEDBACK
+              // ==================================
+              if (_feedback != null) ...[
+                const SizedBox(height: 12),
+
+                Text(
+                  _feedback!,
+                  style: TextStyle(color: colors.muted, fontSize: 12),
+                ),
+              ],
+
+              const SizedBox(height: 18),
+
+              // ==================================
+              // CONTINUE READING BUTTON
+              //
+              // Menutup bottom sheet tanpa
+              // mengubah halaman dan zoom PDF.
+              // ==================================
+              Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  gradient: colors.primaryGradient,
+                  borderRadius: BorderRadius.circular(26),
+                ),
+                child: Material(
+                  color: colors.transparent,
+                  borderRadius: BorderRadius.circular(26),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(26),
+                    onTap: () {
+                      Navigator.pop(context);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        'Lanjut membaca',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
