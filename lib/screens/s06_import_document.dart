@@ -78,9 +78,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   void initState() {
     super.initState();
 
-    PdfHistoryStore.changes.addListener(
-      _onHistoryChanged,
-    );
+    PdfHistoryStore.changes.addListener(_onHistoryChanged);
 
     _loadHistory();
   }
@@ -94,9 +92,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
   @override
   void dispose() {
-    PdfHistoryStore.changes.removeListener(
-      _onHistoryChanged,
-    );
+    PdfHistoryStore.changes.removeListener(_onHistoryChanged);
 
     _historyRequestId++;
 
@@ -110,9 +106,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   void _onHistoryChanged() {
     if (!mounted) return;
 
-    _loadHistory(
-      showLoading: false,
-    );
+    _loadHistory(showLoading: false);
   }
 
   // ==========================================
@@ -126,9 +120,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   // - Aplikasi ditutup dan dibuka kembali.
   // ==========================================
 
-  Future<void> _loadHistory({
-    bool showLoading = true,
-  }) async {
+  Future<void> _loadHistory({bool showLoading = true}) async {
     if (!mounted) return;
 
     final requestId = ++_historyRequestId;
@@ -166,9 +158,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
         _historyError = false;
       });
     } catch (error) {
-      debugPrint(
-        'Gagal membaca riwayat PDF: $error',
-      );
+      debugPrint('Gagal membaca riwayat PDF: $error');
 
       if (!mounted || requestId != _historyRequestId) {
         return;
@@ -272,9 +262,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       final path = selected.path;
 
       if (path == null || path.trim().isEmpty) {
-        _showMessage(
-          'Lokasi dokumen PDF tidak dapat dibaca.',
-        );
+        _showMessage('Lokasi dokumen PDF tidak dapat dibaca.');
 
         return;
       }
@@ -315,9 +303,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       // menampilkan data yang paling baru.
       // ======================================
 
-      await _loadHistory(
-        showLoading: false,
-      );
+      await _loadHistory(showLoading: false);
 
       if (!mounted) return;
 
@@ -327,21 +313,13 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
       await _openPdfReader(document);
     } on FormatException catch (error) {
-      _showMessage(
-        error.message,
-      );
+      _showMessage(error.message);
     } on ArgumentError catch (error) {
-      _showMessage(
-        error.message?.toString() ?? 'Dokumen PDF tidak valid.',
-      );
+      _showMessage(error.message?.toString() ?? 'Dokumen PDF tidak valid.');
     } on StateError catch (error) {
-      _showMessage(
-        error.message,
-      );
+      _showMessage(error.message);
     } catch (error) {
-      debugPrint(
-        'Gagal mengimpor dokumen PDF: $error',
-      );
+      debugPrint('Gagal mengimpor dokumen PDF: $error');
 
       _showMessage(
         'Gagal membuka dokumen PDF. '
@@ -366,25 +344,19 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   // dokumen diperbarui kembali.
   // ==========================================
 
-  Future<void> _openPdfReader(
-    PdfHistoryItem document,
-  ) async {
+  Future<void> _openPdfReader(PdfHistoryItem document) async {
     if (!mounted) return;
 
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => S07PdfReader(
-          filePath: document.path,
-          fileName: document.name,
-        ),
+        builder: (_) =>
+            S07PdfReader(filePath: document.path, fileName: document.name),
       ),
     );
 
     if (!mounted) return;
 
-    await _loadHistory(
-      showLoading: false,
-    );
+    await _loadHistory(showLoading: false);
   }
 
   // ==========================================
@@ -395,9 +367,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   // memindahkan dokumen ke posisi teratas.
   // ==========================================
 
-  Future<void> _openRecentPdf(
-    PdfHistoryItem document,
-  ) async {
+  Future<void> _openRecentPdf(PdfHistoryItem document) async {
     if (_isLocked) return;
 
     setState(() {
@@ -405,9 +375,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
     });
 
     try {
-      final updatedDocument = await PdfHistoryStore.openPdf(
-        document.id,
-      );
+      final updatedDocument = await PdfHistoryStore.openPdf(document.id);
 
       if (!mounted) return;
 
@@ -415,9 +383,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       // tidak tersedia di penyimpanan aplikasi.
 
       if (updatedDocument == null) {
-        await _loadHistory(
-          showLoading: false,
-        );
+        await _loadHistory(showLoading: false);
 
         if (!mounted) return;
 
@@ -429,31 +395,19 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
         return;
       }
 
-      await _loadHistory(
-        showLoading: false,
-      );
+      await _loadHistory(showLoading: false);
 
       if (!mounted) return;
 
-      await _openPdfReader(
-        updatedDocument,
-      );
+      await _openPdfReader(updatedDocument);
     } on FormatException catch (error) {
-      _showMessage(
-        error.message,
-      );
+      _showMessage(error.message);
     } on StateError catch (error) {
-      _showMessage(
-        error.message,
-      );
+      _showMessage(error.message);
     } catch (error) {
-      debugPrint(
-        'Gagal membuka kembali dokumen PDF: $error',
-      );
+      debugPrint('Gagal membuka kembali dokumen PDF: $error');
 
-      _showMessage(
-        'Dokumen PDF tidak dapat dibuka kembali.',
-      );
+      _showMessage('Dokumen PDF tidak dapat dibuka kembali.');
     } finally {
       if (mounted) {
         setState(() {
@@ -505,17 +459,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
               Expanded(
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: 500,
-                    ),
+                    constraints: const BoxConstraints(maxWidth: 500),
                     child: SingleChildScrollView(
                       physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(
-                        24,
-                        26,
-                        24,
-                        28,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(24, 26, 24, 28),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -530,13 +477,11 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                           // ==========================
                           // AREA UPLOAD UTAMA
                           // ==========================
-
                           _buildUploadArea(),
 
                           // ==========================
                           // LOADING
                           // ==========================
-
                           if (_busy) ...[
                             const SizedBox(height: 16),
                             ClipRRect(
@@ -554,7 +499,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                           // ==========================
                           // INFORMASI PDF
                           // ==========================
-
                           _buildTip(),
 
                           const SizedBox(height: 32),
@@ -562,7 +506,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                           // ==========================
                           // JUDUL FILE TERAKHIR
                           // ==========================
-
                           Text(
                             'File terakhir',
                             style: TextStyle(
@@ -577,7 +520,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                           // ==========================
                           // DAFTAR FILE PDF ASLI
                           // ==========================
-
                           _buildRecentFiles(),
                         ],
                       ),
@@ -589,7 +531,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
               // ==============================
               // NAVIGASI BAWAH
               // ==============================
-
               if (!embedded) _buildBottomNavigation(),
             ],
           ),
@@ -608,10 +549,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
         Material(
           color: colors.surface,
           shape: CircleBorder(
-            side: BorderSide(
-              color: colors.border,
-              width: 1.5,
-            ),
+            side: BorderSide(color: colors.border, width: 1.5),
           ),
           child: InkWell(
             customBorder: const CircleBorder(),
@@ -679,9 +617,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
           borderRadius: BorderRadius.circular(30),
           child: CustomPaint(
             foregroundPainter: _DashedBorderPainter(
-              color: colors.primary.withValues(
-                alpha: 0.55,
-              ),
+              color: colors.primary.withValues(alpha: 0.55),
             ),
             child: SizedBox(
               width: double.infinity,
@@ -727,7 +663,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     // ==========================
                     // JUDUL
                     // ==========================
-
                     Text(
                       _busy ? 'Membuka dokumen...' : 'Pilih dokumen PDF',
                       textAlign: TextAlign.center,
@@ -743,14 +678,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     // ==========================
                     // FORMAT FILE
                     // ==========================
-
                     Text(
                       'Format yang didukung: .pdf',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: colors.muted,
-                        fontSize: 14,
-                      ),
+                      style: TextStyle(color: colors.muted, fontSize: 14),
                     ),
 
                     const SizedBox(height: 18),
@@ -758,7 +689,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     // ==========================
                     // INDIKATOR AKSI UPLOAD
                     // ==========================
-
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 18,
@@ -816,11 +746,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Icons.info_outline_rounded,
-            color: colors.primary,
-            size: 22,
-          ),
+          Icon(Icons.info_outline_rounded, color: colors.primary, size: 22),
           const SizedBox(width: 15),
           Expanded(
             child: Column(
@@ -900,29 +826,18 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 4,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border.all(
-          color: colors.border,
-          width: 1.3,
-        ),
+        border: Border.all(color: colors.border, width: 1.3),
         borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
         children: [
           for (int index = 0; index < _recentFiles.length; index++) ...[
-            _recentFile(
-              document: _recentFiles[index],
-            ),
+            _recentFile(document: _recentFiles[index]),
             if (index < _recentFiles.length - 1)
-              Divider(
-                height: 1,
-                color: colors.border,
-              ),
+              Divider(height: 1, color: colors.border),
           ],
         ],
       ),
@@ -939,16 +854,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   Widget _buildHistoryLoading() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 22,
-        vertical: 26,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 26),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border.all(
-          color: colors.border,
-          width: 1.3,
-        ),
+        border: Border.all(color: colors.border, width: 1.3),
         borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
@@ -976,11 +885,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
             'Membaca riwayat PDF dari '
             'penyimpanan perangkat.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colors.muted,
-              fontSize: 12,
-              height: 1.5,
-            ),
+            style: TextStyle(color: colors.muted, fontSize: 12, height: 1.5),
           ),
         ],
       ),
@@ -1000,16 +905,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   Widget _buildHistoryError() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 22,
-        vertical: 26,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 26),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border.all(
-          color: colors.border,
-          width: 1.3,
-        ),
+        border: Border.all(color: colors.border, width: 1.3),
         borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
@@ -1042,11 +941,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
             'Riwayat dokumen PDF tidak dapat '
             'dibaca. Silakan coba kembali.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colors.muted,
-              fontSize: 12,
-              height: 1.5,
-            ),
+            style: TextStyle(color: colors.muted, fontSize: 12, height: 1.5),
           ),
           const SizedBox(height: 12),
           TextButton.icon(
@@ -1055,11 +950,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                 : () {
                     _loadHistory();
                   },
-            icon: Icon(
-              Icons.refresh_rounded,
-              color: colors.primary,
-              size: 19,
-            ),
+            icon: Icon(Icons.refresh_rounded, color: colors.primary, size: 19),
             label: Text(
               'Coba kembali',
               style: TextStyle(
@@ -1081,16 +972,10 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   Widget _buildEmptyRecentFiles() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 22,
-        vertical: 26,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 26),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border.all(
-          color: colors.border,
-          width: 1.3,
-        ),
+        border: Border.all(color: colors.border, width: 1.3),
         borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
@@ -1123,11 +1008,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
             'Dokumen PDF yang kamu pilih '
             'akan muncul di sini.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colors.muted,
-              fontSize: 12,
-              height: 1.5,
-            ),
+            style: TextStyle(color: colors.muted, fontSize: 12, height: 1.5),
           ),
         ],
       ),
@@ -1141,18 +1022,14 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
   // PdfHistoryStore.
   // ==========================================
 
-  Widget _recentFile({
-    required PdfHistoryItem document,
-  }) {
+  Widget _recentFile({required PdfHistoryItem document}) {
     return Material(
       color: colors.transparent,
       child: InkWell(
         onTap: _isLocked ? null : () => _openRecentPdf(document),
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            vertical: 16,
-          ),
+          padding: const EdgeInsets.symmetric(vertical: 16),
           child: Row(
             children: [
               // ==============================
@@ -1178,7 +1055,6 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
               // ==============================
               // INFORMASI FILE
               // ==============================
-
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1196,10 +1072,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
                     const SizedBox(height: 5),
                     Text(
                       'PDF · ${document.formattedSize}',
-                      style: TextStyle(
-                        color: colors.muted,
-                        fontSize: 13,
-                      ),
+                      style: TextStyle(color: colors.muted, fontSize: 13),
                     ),
                   ],
                 ),
@@ -1207,11 +1080,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 
               const SizedBox(width: 8),
 
-              Icon(
-                Icons.chevron_right_rounded,
-                color: colors.muted,
-                size: 22,
-              ),
+              Icon(Icons.chevron_right_rounded, color: colors.muted, size: 22),
             ],
           ),
         ),
@@ -1234,84 +1103,66 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
       Icons.settings_outlined,
     ];
 
-    const labels = [
-      'Translate',
-      'Scan',
-      'Learn',
-      'Library',
-      'Settings',
-    ];
+    const labels = ['Translate', 'Scan', 'Learn', 'Library', 'Settings'];
 
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border(
-          top: BorderSide(
-            color: colors.border,
-          ),
-        ),
+        border: Border(top: BorderSide(color: colors.border)),
       ),
-      padding: const EdgeInsets.fromLTRB(
-        12,
-        8,
-        12,
-        8,
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
-        children: List.generate(
-          labels.length,
-          (index) {
-            final selected = index == 1;
+        children: List.generate(labels.length, (index) {
+          final selected = index == 1;
 
-            return Expanded(
-              child: InkWell(
-                onTap: _busy ? null : () => openTab(context, index),
-                borderRadius: BorderRadius.circular(15),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // ==========================
-                    // IKON NAVIGASI
-                    // ==========================
+          return Expanded(
+            child: InkWell(
+              onTap: _busy ? null : () => openTab(context, index),
+              borderRadius: BorderRadius.circular(15),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // ==========================
+                  // IKON NAVIGASI
+                  // ==========================
 
-                    Container(
-                      width: 49,
-                      height: 35,
-                      decoration: BoxDecoration(
-                        color: selected ? colors.selected : colors.transparent,
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: Icon(
-                        icons[index],
-                        color: selected ? colors.primary : colors.inactive,
-                        size: 22,
+                  Container(
+                    width: 49,
+                    height: 35,
+                    decoration: BoxDecoration(
+                      color: selected ? colors.selected : colors.transparent,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Icon(
+                      icons[index],
+                      color: selected ? colors.primary : colors.inactive,
+                      size: 22,
+                    ),
+                  ),
+
+                  const SizedBox(height: 5),
+
+                  // ==========================
+                  // LABEL NAVIGASI
+                  // ==========================
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      labels[index],
+                      style: TextStyle(
+                        color: selected ? colors.primary : colors.muted,
+                        fontSize: 11,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                       ),
                     ),
-
-                    const SizedBox(height: 5),
-
-                    // ==========================
-                    // LABEL NAVIGASI
-                    // ==========================
-
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        labels[index],
-                        style: TextStyle(
-                          color: selected ? colors.primary : colors.muted,
-                          fontSize: 11,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            );
-          },
-        ),
+            ),
+          );
+        }),
       ),
     );
   }
@@ -1334,9 +1185,7 @@ class _S06ImportDocumentState extends State<S06ImportDocument> {
 // ==========================================
 
 class _DashedBorderPainter extends CustomPainter {
-  const _DashedBorderPainter({
-    required this.color,
-  });
+  const _DashedBorderPainter({required this.color});
 
   final Color color;
 
@@ -1350,12 +1199,7 @@ class _DashedBorderPainter extends CustomPainter {
     final outline = Path()
       ..addRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            1,
-            1,
-            size.width - 2,
-            size.height - 2,
-          ),
+          Rect.fromLTWH(1, 1, size.width - 2, size.height - 2),
           const Radius.circular(29),
         ),
       );
@@ -1366,10 +1210,7 @@ class _DashedBorderPainter extends CustomPainter {
       while (distance < metric.length) {
         final end = distance + 6 < metric.length ? distance + 6 : metric.length;
 
-        canvas.drawPath(
-          metric.extractPath(distance, end),
-          paint,
-        );
+        canvas.drawPath(metric.extractPath(distance, end), paint);
 
         distance += 11;
       }
@@ -1377,9 +1218,7 @@ class _DashedBorderPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(
-    covariant _DashedBorderPainter oldDelegate,
-  ) {
+  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) {
     return oldDelegate.color != color;
   }
 }

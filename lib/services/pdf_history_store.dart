@@ -84,20 +84,14 @@ class PdfHistoryItem {
   // MEMBACA JSON
   // ========================================
 
-  factory PdfHistoryItem.fromJson(
-    Map<String, dynamic> json,
-  ) {
+  factory PdfHistoryItem.fromJson(Map<String, dynamic> json) {
     return PdfHistoryItem(
       id: json['id'] as String,
       name: json['name'] as String,
       path: json['path'] as String,
       size: (json['size'] as num).toInt(),
-      importedAt: DateTime.parse(
-        json['importedAt'] as String,
-      ),
-      lastOpenedAt: DateTime.parse(
-        json['lastOpenedAt'] as String,
-      ),
+      importedAt: DateTime.parse(json['importedAt'] as String),
+      lastOpenedAt: DateTime.parse(json['lastOpenedAt'] as String),
     );
   }
 
@@ -181,12 +175,8 @@ class PdfHistoryStore {
 
   static Future<void> _queue = Future<void>.value();
 
-  static Future<T> _runExclusive<T>(
-    Future<T> Function() operation,
-  ) {
-    final result = _queue.then<T>(
-      (_) => operation(),
-    );
+  static Future<T> _runExclusive<T>(Future<T> Function() operation) {
+    final result = _queue.then<T>((_) => operation());
 
     _queue = result.then<void>(
       (_) {},
@@ -228,9 +218,7 @@ class PdfHistoryStore {
     );
 
     if (!await pdfDirectory.exists()) {
-      await pdfDirectory.create(
-        recursive: true,
-      );
+      await pdfDirectory.create(recursive: true);
     }
 
     return pdfDirectory;
@@ -256,15 +244,11 @@ class PdfHistoryStore {
     final normalized = name.replaceAll('\\', '/').split('/').last.trim();
 
     if (normalized.isEmpty) {
-      throw ArgumentError(
-        'Nama dokumen tidak valid.',
-      );
+      throw ArgumentError('Nama dokumen tidak valid.');
     }
 
     if (!normalized.toLowerCase().endsWith('.pdf')) {
-      throw ArgumentError(
-        'Format dokumen harus PDF.',
-      );
+      throw ArgumentError('Format dokumen harus PDF.');
     }
 
     return normalized;
@@ -282,40 +266,28 @@ class PdfHistoryStore {
   // oleh PDF Reader saat membuka dokumen.
   // ========================================
 
-  static Future<void> _validatePdf(
-    File file,
-  ) async {
+  static Future<void> _validatePdf(File file) async {
     if (!await file.exists()) {
-      throw StateError(
-        'Dokumen PDF tidak ditemukan.',
-      );
+      throw StateError('Dokumen PDF tidak ditemukan.');
     }
 
     final length = await file.length();
 
     if (length < 5) {
-      throw StateError(
-        'Dokumen PDF kosong atau tidak valid.',
-      );
+      throw StateError('Dokumen PDF kosong atau tidak valid.');
     }
 
-    final handle = await file.open(
-      mode: FileMode.read,
-    );
+    final handle = await file.open(mode: FileMode.read);
 
     try {
       final readLength = length < 1024 ? length : 1024;
 
-      final bytes = await handle.read(
-        readLength,
-      );
+      final bytes = await handle.read(readLength);
 
       final header = latin1.decode(bytes);
 
       if (!header.contains('%PDF-')) {
-        throw const FormatException(
-          'File bukan dokumen PDF yang valid.',
-        );
+        throw const FormatException('File bukan dokumen PDF yang valid.');
       }
     } finally {
       await handle.close();
@@ -332,10 +304,7 @@ class PdfHistoryStore {
   // tidak membaca seluruh PDF ke memori.
   // ========================================
 
-  static Future<bool> _sameContent(
-    File first,
-    File second,
-  ) async {
+  static Future<bool> _sameContent(File first, File second) async {
     if (!await first.exists() || !await second.exists()) {
       return false;
     }
@@ -344,14 +313,10 @@ class PdfHistoryStore {
       return false;
     }
 
-    final firstHandle = await first.open(
-      mode: FileMode.read,
-    );
+    final firstHandle = await first.open(mode: FileMode.read);
 
     try {
-      final secondHandle = await second.open(
-        mode: FileMode.read,
-      );
+      final secondHandle = await second.open(mode: FileMode.read);
 
       try {
         const chunkSize = 64 * 1024;
@@ -388,9 +353,7 @@ class PdfHistoryStore {
   // ========================================
 
   static Future<List<PdfHistoryItem>> _readHistory() async {
-    final raw = await _prefs.getString(
-      _historyKey,
-    );
+    final raw = await _prefs.getString(_historyKey);
 
     if (raw == null || raw.trim().isEmpty) {
       return [];
@@ -399,9 +362,7 @@ class PdfHistoryStore {
     final decoded = jsonDecode(raw);
 
     if (decoded is! List) {
-      throw const FormatException(
-        'Format riwayat PDF tidak valid.',
-      );
+      throw const FormatException('Format riwayat PDF tidak valid.');
     }
 
     final history = <PdfHistoryItem>[];
@@ -414,13 +375,9 @@ class PdfHistoryStore {
           continue;
         }
 
-        final item = PdfHistoryItem.fromJson(
-          entry,
-        );
+        final item = PdfHistoryItem.fromJson(entry);
 
-        if (!RegExp(
-          r'^pdf_\d+_\d+$',
-        ).hasMatch(item.id)) {
+        if (!RegExp(r'^pdf_\d+_\d+$').hasMatch(item.id)) {
           continue;
         }
 
@@ -432,26 +389,19 @@ class PdfHistoryStore {
         // direktori aplikasi saat ini.
         // Tidak bergantung pada path lama.
 
-        final currentPath = '${directory.path}'
+        final currentPath =
+            '${directory.path}'
             '${Platform.pathSeparator}'
             '${item.id}.pdf';
 
-        history.add(
-          item.copyWith(
-            path: currentPath,
-          ),
-        );
+        history.add(item.copyWith(path: currentPath));
       } catch (_) {
         // Lewati item yang rusak tanpa
         // menghapus riwayat lainnya.
       }
     }
 
-    history.sort(
-      (a, b) => b.lastOpenedAt.compareTo(
-        a.lastOpenedAt,
-      ),
-    );
+    history.sort((a, b) => b.lastOpenedAt.compareTo(a.lastOpenedAt));
 
     return history;
   }
@@ -460,15 +410,10 @@ class PdfHistoryStore {
   // MENYIMPAN RIWAYAT
   // ========================================
 
-  static Future<void> _writeHistory(
-    List<PdfHistoryItem> history,
-  ) async {
+  static Future<void> _writeHistory(List<PdfHistoryItem> history) async {
     final data = history.map((item) => item.toJson()).toList();
 
-    await _prefs.setString(
-      _historyKey,
-      jsonEncode(data),
-    );
+    await _prefs.setString(_historyKey, jsonEncode(data));
   }
 
   // ========================================
@@ -480,19 +425,16 @@ class PdfHistoryStore {
   // File asli pengguna tidak dihapus.
   // ========================================
 
-  static Future<void> _deleteManagedFile(
-    PdfHistoryItem item,
-  ) async {
+  static Future<void> _deleteManagedFile(PdfHistoryItem item) async {
     try {
       final directory = await _getPdfDirectory();
 
-      if (!RegExp(
-        r'^pdf_\d+_\d+$',
-      ).hasMatch(item.id)) {
+      if (!RegExp(r'^pdf_\d+_\d+$').hasMatch(item.id)) {
         return;
       }
 
-      final expectedPath = '${directory.path}'
+      final expectedPath =
+          '${directory.path}'
           '${Platform.pathSeparator}'
           '${item.id}.pdf';
 
@@ -502,9 +444,7 @@ class PdfHistoryStore {
         await file.delete();
       }
     } catch (error) {
-      debugPrint(
-        'Gagal membersihkan salinan PDF: $error',
-      );
+      debugPrint('Gagal membersihkan salinan PDF: $error');
     }
   }
 
@@ -547,9 +487,7 @@ class PdfHistoryStore {
 
       final history = await _loadAvailableHistory();
 
-      return List<PdfHistoryItem>.unmodifiable(
-        history,
-      );
+      return List<PdfHistoryItem>.unmodifiable(history);
     });
   }
 
@@ -582,14 +520,10 @@ class PdfHistoryStore {
     return _runExclusive(() async {
       _checkPlatform();
 
-      final name = _normalizeName(
-        fileName,
-      );
+      final name = _normalizeName(fileName);
 
       if (sourcePath.trim().isEmpty) {
-        throw ArgumentError(
-          'Lokasi dokumen tidak tersedia.',
-        );
+        throw ArgumentError('Lokasi dokumen tidak tersedia.');
       }
 
       final sourceFile = File(sourcePath);
@@ -615,10 +549,7 @@ class PdfHistoryStore {
           continue;
         }
 
-        if (await _sameContent(
-          sourceFile,
-          File(item.path),
-        )) {
+        if (await _sameContent(sourceFile, File(item.path))) {
           existing = item;
 
           break;
@@ -630,20 +561,14 @@ class PdfHistoryStore {
       // ====================================
 
       if (existing != null) {
-        final updated = existing.copyWith(
-          lastOpenedAt: now,
-        );
+        final updated = existing.copyWith(lastOpenedAt: now);
 
         final updatedHistory = [
           updated,
-          ...history.where(
-            (item) => item.id != updated.id,
-          ),
+          ...history.where((item) => item.id != updated.id),
         ];
 
-        await _writeHistory(
-          updatedHistory,
-        );
+        await _writeHistory(updatedHistory);
 
         _notifyChanges();
 
@@ -658,17 +583,14 @@ class PdfHistoryStore {
 
       final id = _createId();
 
-      final destinationPath = '${directory.path}'
+      final destinationPath =
+          '${directory.path}'
           '${Platform.pathSeparator}'
           '$id.pdf';
 
-      final destination = File(
-        destinationPath,
-      );
+      final destination = File(destinationPath);
 
-      final temporaryFile = File(
-        '$destinationPath.tmp',
-      );
+      final temporaryFile = File('$destinationPath.tmp');
 
       PdfHistoryItem? savedItem;
 
@@ -677,25 +599,17 @@ class PdfHistoryStore {
         // salinan tidak tercatat sebelum
         // proses penyalinan selesai.
 
-        await sourceFile.copy(
-          temporaryFile.path,
-        );
+        await sourceFile.copy(temporaryFile.path);
 
-        await _validatePdf(
-          temporaryFile,
-        );
+        await _validatePdf(temporaryFile);
 
         final copiedSize = await temporaryFile.length();
 
         if (copiedSize != sourceSize) {
-          throw StateError(
-            'Salinan dokumen tidak lengkap.',
-          );
+          throw StateError('Salinan dokumen tidak lengkap.');
         }
 
-        await temporaryFile.rename(
-          destinationPath,
-        );
+        await temporaryFile.rename(destinationPath);
 
         final item = PdfHistoryItem(
           id: id,
@@ -706,10 +620,7 @@ class PdfHistoryStore {
           lastOpenedAt: now,
         );
 
-        final allHistory = [
-          item,
-          ...history,
-        ];
+        final allHistory = [item, ...history];
 
         // ==================================
         // BATASI JUMLAH RIWAYAT
@@ -731,9 +642,7 @@ class PdfHistoryStore {
         // ==================================
 
         for (final oldItem in removed) {
-          await _deleteManagedFile(
-            oldItem,
-          );
+          await _deleteManagedFile(oldItem);
         }
 
         _notifyChanges();
@@ -767,9 +676,7 @@ class PdfHistoryStore {
   // AMBIL DOKUMEN BERDASARKAN ID
   // ========================================
 
-  static Future<PdfHistoryItem?> getById(
-    String id,
-  ) {
+  static Future<PdfHistoryItem?> getById(String id) {
     return _runExclusive(() async {
       _checkPlatform();
 
@@ -792,17 +699,13 @@ class PdfHistoryStore {
   // dan memindahkan dokumen ke atas.
   // ========================================
 
-  static Future<PdfHistoryItem?> openPdf(
-    String id,
-  ) {
+  static Future<PdfHistoryItem?> openPdf(String id) {
     return _runExclusive(() async {
       _checkPlatform();
 
       final history = await _loadAvailableHistory();
 
-      final index = history.indexWhere(
-        (item) => item.id == id,
-      );
+      final index = history.indexWhere((item) => item.id == id);
 
       if (index < 0) {
         return null;
@@ -810,24 +713,16 @@ class PdfHistoryStore {
 
       final existing = history[index];
 
-      await _validatePdf(
-        File(existing.path),
-      );
+      await _validatePdf(File(existing.path));
 
-      final updated = existing.copyWith(
-        lastOpenedAt: DateTime.now(),
-      );
+      final updated = existing.copyWith(lastOpenedAt: DateTime.now());
 
       final updatedHistory = [
         updated,
-        ...history.where(
-          (item) => item.id != id,
-        ),
+        ...history.where((item) => item.id != id),
       ];
 
-      await _writeHistory(
-        updatedHistory,
-      );
+      await _writeHistory(updatedHistory);
 
       _notifyChanges();
 
@@ -842,17 +737,13 @@ class PdfHistoryStore {
   // Hanya salinan internal yang dihapus.
   // ========================================
 
-  static Future<bool> deletePdf(
-    String id,
-  ) {
+  static Future<bool> deletePdf(String id) {
     return _runExclusive(() async {
       _checkPlatform();
 
       final history = await _readHistory();
 
-      final index = history.indexWhere(
-        (item) => item.id == id,
-      );
+      final index = history.indexWhere((item) => item.id == id);
 
       if (index < 0) {
         return false;
@@ -864,9 +755,7 @@ class PdfHistoryStore {
 
       await _writeHistory(history);
 
-      await _deleteManagedFile(
-        removed,
-      );
+      await _deleteManagedFile(removed);
 
       _notifyChanges();
 
@@ -892,18 +781,15 @@ class PdfHistoryStore {
       // Bersihkan seluruh salinan PDF
       // yang dikelola LastSeen.
 
-      await for (final entity in directory.list(
-        followLinks: false,
-      )) {
+      await for (final entity in directory.list(followLinks: false)) {
         if (entity is! File) {
           continue;
         }
 
         final name = entity.path.split(Platform.pathSeparator).last;
 
-        final managedFile = RegExp(
-          r'^pdf_\d+_\d+\.pdf(\.tmp)?$',
-        ).hasMatch(name);
+        final managedFile = RegExp(r'^pdf_\d+_\d+\.pdf(\.tmp)?$')
+            .hasMatch(name);
 
         if (!managedFile) {
           continue;
@@ -912,9 +798,7 @@ class PdfHistoryStore {
         try {
           await entity.delete();
         } catch (error) {
-          debugPrint(
-            'Gagal membersihkan file PDF: $error',
-          );
+          debugPrint('Gagal membersihkan file PDF: $error');
         }
       }
 
@@ -937,18 +821,14 @@ class PdfHistoryStore {
 
       int total = 0;
 
-      await for (final entity in directory.list(
-        followLinks: false,
-      )) {
+      await for (final entity in directory.list(followLinks: false)) {
         if (entity is! File) {
           continue;
         }
 
         final name = entity.path.split(Platform.pathSeparator).last;
 
-        if (!RegExp(
-          r'^pdf_\d+_\d+\.pdf(\.tmp)?$',
-        ).hasMatch(name)) {
+        if (!RegExp(r'^pdf_\d+_\d+\.pdf(\.tmp)?$').hasMatch(name)) {
           continue;
         }
 
