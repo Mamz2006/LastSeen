@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../nav.dart';
 import '../services/learning_store.dart';
+import '../services/quiz_history_store.dart';
 import '../theme/theme_extensions.dart';
 
 import 's09_quiz_setup.dart';
+import 's11_quiz_result.dart';
 import 's12_vocabulary_review.dart';
 
 // ===============================================
@@ -14,7 +16,7 @@ import 's12_vocabulary_review.dart';
 // Target dipilih satu kali oleh pengguna.
 // Mendukung sistem tema terpusat.
 //
-// UPDATE:
+// UPDATE SEBELUMNYA:
 // - Api streak abu-abu jika streak masih 0.
 // - Api streak gradient kuning dan oranye
 //   jika streak sudah aktif.
@@ -25,8 +27,22 @@ import 's12_vocabulary_review.dart';
 // - Pencegahan navigasi ganda.
 // - Learning Progress mendukung scroll.
 //
-// Seluruh data menggunakan LearningStore.
+// UPDATE QUIZ HISTORY:
+// - Integrasi QuizHistoryStore.
+// - Statistik hasil Quiz.
+// - Total sesi Quiz.
+// - Rata-rata skor.
+// - Skor tertinggi.
+// - Riwayat Quiz terbaru terlebih dahulu.
+// - Membuka kembali hasil Quiz melalui S11.
+// - Sinkronisasi otomatis riwayat Quiz.
+// - Loading, empty state, dan error state.
+//
+// Data belajar menggunakan LearningStore.
+// Data Quiz menggunakan QuizHistoryStore.
+//
 // Tidak menggunakan data dummy.
+// Tidak mengubah streak dan target harian.
 // ===============================================
 
 class S08LearnDashboard extends StatefulWidget {
@@ -457,6 +473,15 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
       _navigationBusy = false;
     }
   }
+
+  // ===========================================
+  // MEMBUKA QUIZ SETUP
+  //
+  // Integrasi dataset tetap dilakukan
+  // pada tahap berikutnya.
+  //
+  // Tidak memasukkan materi dummy.
+  // ===========================================
 
   Future<void> _openQuiz() async {
     if (!_canNavigate) return;
@@ -1110,7 +1135,11 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
   // ===========================================
   // LEARNING PROGRESS
   //
-  // Data asli dari LearningStore.
+  // Statistik kosakata tetap menggunakan
+  // LearningStore.
+  //
+  // Statistik Quiz menggunakan
+  // QuizHistoryStore secara terpisah.
   //
   // Bottom sheet mendukung scroll
   // untuk mencegah overflow pada
@@ -1127,7 +1156,7 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
     _progressOpen = true;
 
     try {
-      await showModalBottomSheet<void>(
+      final openHistory = await showModalBottomSheet<bool>(
         context: context,
         backgroundColor: colors.transparent,
         isScrollControlled: true,
@@ -1153,6 +1182,10 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // =================================
+                    // JUDUL LEARNING PROGRESS
+                    // =================================
+
                     Text(
                       'Learning Progress',
                       style: TextStyle(
@@ -1164,6 +1197,9 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
 
                     const SizedBox(height: 18),
 
+                    // =================================
+                    // TARGET HARIAN
+                    // =================================
                     Text(
                       data.dailyGoal == null
                           ? 'Target belum dipilih'
@@ -1216,6 +1252,45 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
                       '${data.streakDays} hari',
                       style: TextStyle(color: sheetColors.ink),
                     ),
+
+                    // =================================
+                    // PEMISAH STATISTIK QUIZ
+                    // =================================
+                    const SizedBox(height: 22),
+
+                    Divider(color: sheetColors.border, height: 1),
+
+                    const SizedBox(height: 22),
+
+                    // =================================
+                    // STATISTIK QUIZ
+                    //
+                    // Dibaca secara langsung dari
+                    // QuizHistoryStore.
+                    //
+                    // Tidak memengaruhi LearningStore.
+                    // =================================
+                    const _QuizProgressSummary(),
+
+                    const SizedBox(height: 18),
+
+                    // =================================
+                    // AKSES RIWAYAT QUIZ
+                    //
+                    // Tutup bottom sheet terlebih
+                    // dahulu sebelum membuka halaman.
+                    // =================================
+                    _QuizHistoryEntry(
+                      onTap: () {
+                        if (ModalRoute.of(sheetContext)?.isCurrent != true) {
+                          return;
+                        }
+
+                        Navigator.of(sheetContext).pop(true);
+                      },
+                    ),
+
+                    const SizedBox(height: 4),
                   ],
                 ),
               ),
@@ -1223,6 +1298,28 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
           );
         },
       );
+
+      // ======================================
+      // MEMBUKA HALAMAN RIWAYAT
+      //
+      // Dialog Learning Progress ditutup
+      // sebelum halaman riwayat dibuka.
+      //
+      // _progressOpen tetap aktif agar
+      // tidak ada navigasi ganda.
+      // ======================================
+
+      if (!mounted || openHistory != true || !_isPageActive) {
+        return;
+      }
+
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => const _QuizHistoryPage()),
+      );
+
+      if (mounted) {
+        await _reload();
+      }
     } catch (error) {
       debugPrint('Gagal membuka Learning Progress: $error');
 
@@ -1502,6 +1599,1342 @@ class _S08LearnDashboardState extends State<S08LearnDashboard>
             // =================================
             if (!embedded) _buildBottomNavigation(),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ===============================================
+// QUIZ PROGRESS SUMMARY
+//
+// Widget internal untuk statistik Quiz
+// pada bottom sheet Learning Progress.
+//
+// Membaca QuizHistoryStore secara independen.
+//
+// Tidak menghambat statistik LearningStore
+// jika riwayat Quiz gagal dimuat.
+// ===============================================
+
+class _QuizProgressSummary extends StatefulWidget {
+  const _QuizProgressSummary();
+
+  @override
+  State<_QuizProgressSummary> createState() => _QuizProgressSummaryState();
+}
+
+class _QuizProgressSummaryState extends State<_QuizProgressSummary> {
+  // ===========================================
+  // DATA STATISTIK QUIZ
+  // ===========================================
+
+  late Future<QuizHistorySnapshot> _future;
+
+  // ===========================================
+  // LIFECYCLE
+  // ===========================================
+
+  @override
+  void initState() {
+    super.initState();
+
+    _future = QuizHistoryStore.getSnapshot();
+
+    QuizHistoryStore.changes.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    QuizHistoryStore.changes.removeListener(_reload);
+
+    super.dispose();
+  }
+
+  // ===========================================
+  // REFRESH STATISTIK
+  //
+  // Statistik diperbarui ketika hasil
+  // Quiz disimpan atau dihapus.
+  // ===========================================
+
+  void _reload() {
+    if (!mounted) return;
+
+    setState(() {
+      _future = QuizHistoryStore.getSnapshot();
+    });
+  }
+
+  // ===========================================
+  // KARTU STATISTIK QUIZ
+  // ===========================================
+
+  Widget _buildStat({
+    required AppThemeColors colors,
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color accent,
+    required Color background,
+  }) {
+    return Expanded(
+      child: Semantics(
+        label: '$label: $value',
+        child: ExcludeSemantics(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 13),
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(17),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: accent, size: 22),
+
+                const SizedBox(height: 9),
+
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    value,
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 23,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 4),
+
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: colors.muted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ===========================================
+  // LOADING
+  // ===========================================
+
+  Widget _buildLoading(AppThemeColors colors) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 15),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: colors.primary,
+            ),
+          ),
+
+          const SizedBox(width: 12),
+
+          Expanded(
+            child: Text(
+              'Memuat statistik Quiz...',
+              style: TextStyle(color: colors.muted, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================
+  // ERROR STATISTIK
+  //
+  // Tidak menampilkan angka palsu
+  // jika data gagal dimuat.
+  // ===========================================
+
+  Widget _buildError(AppThemeColors colors) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.errorBackground,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error_outline_rounded, color: colors.error, size: 23),
+
+              const SizedBox(width: 10),
+
+              Expanded(
+                child: Text(
+                  'Statistik Quiz belum '
+                  'berhasil dimuat.',
+                  style: TextStyle(
+                    color: colors.error,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 5),
+
+          TextButton(onPressed: _reload, child: const Text('Coba muat ulang')),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================
+  // STATISTIK AKTUAL
+  //
+  // Jika belum pernah mengerjakan Quiz:
+  // Total Quiz = 0.
+  // Rata-rata dan skor tertinggi = —.
+  //
+  // Tanda — membedakan belum ada data
+  // dengan hasil Quiz bernilai 0%.
+  // ===========================================
+
+  Widget _buildStatistics(AppThemeColors colors, QuizHistorySnapshot snapshot) {
+    final hasHistory = snapshot.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _buildStat(
+              colors: colors,
+              label: 'Total Quiz',
+              value: '${snapshot.totalQuizzes}',
+              icon: Icons.assignment_outlined,
+              accent: colors.primary,
+              background: colors.selected,
+            ),
+
+            const SizedBox(width: 8),
+
+            _buildStat(
+              colors: colors,
+              label: 'Rata-rata',
+              value: hasHistory ? '${snapshot.averagePercentage}%' : '—',
+              icon: Icons.bar_chart_rounded,
+              accent: colors.secondary,
+              background: colors.infoBackground,
+            ),
+
+            const SizedBox(width: 8),
+
+            _buildStat(
+              colors: colors,
+              label: 'Tertinggi',
+              value: hasHistory ? '${snapshot.highestScore}%' : '—',
+              icon: Icons.emoji_events_outlined,
+              accent: colors.warning,
+              background: colors.warningBackground,
+            ),
+          ],
+        ),
+
+        if (!hasHistory) ...[
+          const SizedBox(height: 12),
+
+          Text(
+            'Belum ada hasil Quiz. '
+            'Selesaikan latihan pertamamu '
+            'untuk melihat statistik.',
+            style: TextStyle(color: colors.muted, fontSize: 12, height: 1.5),
+          ),
+        ],
+      ],
+    );
+  }
+
+  // ===========================================
+  // BUILD
+  // ===========================================
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Statistik Quiz',
+          style: TextStyle(
+            color: colors.ink,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+          ),
+        ),
+
+        const SizedBox(height: 13),
+
+        FutureBuilder<QuizHistorySnapshot>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return _buildLoading(colors);
+            }
+
+            if (snapshot.hasError || !snapshot.hasData) {
+              return _buildError(colors);
+            }
+
+            return _buildStatistics(colors, snapshot.data!);
+          },
+        ),
+      ],
+    );
+  }
+}
+
+// ===============================================
+// TOMBOL AKSES RIWAYAT QUIZ
+//
+// Ditampilkan di Learning Progress.
+//
+// Tidak menambahkan menu utama baru.
+// ===============================================
+
+class _QuizHistoryEntry extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _QuizHistoryEntry({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+
+    return Material(
+      color: colors.background,
+      borderRadius: BorderRadius.circular(21),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(21),
+        child: Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(21),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 45,
+                height: 45,
+                decoration: BoxDecoration(
+                  color: colors.selected,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Icon(
+                  Icons.history_rounded,
+                  color: colors.primary,
+                  size: 27,
+                ),
+              ),
+
+              const SizedBox(width: 13),
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Riwayat Quiz',
+                      style: TextStyle(
+                        color: colors.ink,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+
+                    const SizedBox(height: 5),
+
+                    Text(
+                      'Lihat hasil latihan sebelumnya',
+                      style: TextStyle(
+                        color: colors.muted,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(width: 8),
+
+              Icon(Icons.chevron_right_rounded, color: colors.muted, size: 25),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ===============================================
+// HALAMAN RIWAYAT QUIZ
+//
+// Widget internal dalam file S08.
+//
+// Tidak perlu membuat file screen baru.
+//
+// FITUR:
+// - Membaca riwayat dari QuizHistoryStore.
+// - Menampilkan sesi terbaru terlebih dahulu.
+// - Menampilkan sumber Quiz.
+// - Menampilkan topik Phrasebook.
+// - Menampilkan tanggal dan waktu.
+// - Menampilkan skor aktual.
+// - Menampilkan benar dan salah.
+// - Membuka kembali S11 Quiz Result.
+// - Mendukung refresh.
+// - Sinkronisasi otomatis.
+// - Mendukung Light Mode dan Dark Mode.
+//
+// Membuka riwayat tidak menyimpan hasil ulang.
+// Tidak menambah streak atau target harian.
+// ===============================================
+
+class _QuizHistoryPage extends StatefulWidget {
+  const _QuizHistoryPage();
+
+  @override
+  State<_QuizHistoryPage> createState() => _QuizHistoryPageState();
+}
+
+class _QuizHistoryPageState extends State<_QuizHistoryPage>
+    with WidgetsBindingObserver {
+  // ===========================================
+  // TEMA
+  // ===========================================
+
+  AppThemeColors get colors => context.appColors;
+
+  // ===========================================
+  // DATA RIWAYAT QUIZ
+  // ===========================================
+
+  late Future<List<QuizHistoryItem>> _historyFuture;
+
+  bool _openingResult = false;
+
+  // ===========================================
+  // INIT STATE
+  // ===========================================
+
+  @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addObserver(this);
+
+    _historyFuture = QuizHistoryStore.load();
+
+    QuizHistoryStore.changes.addListener(_onHistoryChanged);
+  }
+
+  // ===========================================
+  // REFRESH SAAT APLIKASI AKTIF KEMBALI
+  // ===========================================
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_reload());
+    }
+  }
+
+  // ===========================================
+  // LISTENER RIWAYAT
+  // ===========================================
+
+  void _onHistoryChanged() {
+    if (!mounted) return;
+
+    unawaited(_reload());
+  }
+
+  // ===========================================
+  // DISPOSE
+  // ===========================================
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+
+    QuizHistoryStore.changes.removeListener(_onHistoryChanged);
+
+    super.dispose();
+  }
+
+  // ===========================================
+  // MEMUAT ULANG RIWAYAT
+  //
+  // FutureBuilder hanya menggunakan
+  // future terbaru.
+  //
+  // Kesalahan ditampilkan pada UI.
+  // ===========================================
+
+  Future<void> _reload() async {
+    if (!mounted) return;
+
+    final future = QuizHistoryStore.load();
+
+    setState(() {
+      _historyFuture = future;
+    });
+
+    try {
+      await future;
+    } catch (error) {
+      debugPrint('Gagal memuat riwayat Quiz: $error');
+
+      // FutureBuilder menangani error state.
+    }
+  }
+
+  // ===========================================
+  // PESAN
+  // ===========================================
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+  }
+
+  // ===========================================
+  // MEMBUKA HASIL QUIZ DARI RIWAYAT
+  //
+  // Menggunakan ID sesi yang telah tersimpan.
+  //
+  // Data diambil kembali melalui service
+  // agar tidak membuka data yang sudah dihapus.
+  //
+  // S11 hanya menampilkan hasil.
+  // Tidak memanggil saveResult().
+  // ===========================================
+
+  Future<void> _openResult(QuizHistoryItem item) async {
+    if (!mounted ||
+        _openingResult ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+
+    setState(() {
+      _openingResult = true;
+    });
+
+    try {
+      final current = await QuizHistoryStore.getById(item.id);
+
+      if (!mounted) return;
+
+      if (current == null) {
+        _showMessage('Riwayat Quiz sudah tidak tersedia.');
+
+        await _reload();
+
+        return;
+      }
+
+      if (!current.isValid) {
+        _showMessage('Data hasil Quiz tidak valid.');
+
+        return;
+      }
+
+      if (ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+
+      // =====================================
+      // DETAIL JAWABAN S11
+      // =====================================
+
+      final answers = List<QuizResultAnswer>.unmodifiable(
+        current.answers.map(
+          (answer) => QuizResultAnswer(
+            word: answer.word,
+            selectedAnswer: answer.selectedAnswer,
+            correctAnswer: answer.correctAnswer,
+            isCorrect: answer.isCorrect,
+          ),
+        ),
+      );
+
+      // =====================================
+      // METADATA SESI S11
+      //
+      // Menggunakan waktu asli.
+      // Tidak membuat waktu penyelesaian baru.
+      // =====================================
+
+      final session = QuizResultSession(
+        id: current.id,
+        source: current.source.name,
+        topicId: current.topicId,
+        topicName: current.topicName,
+        completedAt: current.completedAt,
+      );
+
+      // =====================================
+      // BUKA HALAMAN HASIL
+      // =====================================
+
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => S11QuizResult(
+            score: current.correctAnswers,
+            total: current.totalQuestions,
+            wrongWords: current.wrongWords,
+            session: session,
+            answerDetails: answers,
+          ),
+        ),
+      );
+
+      if (mounted) {
+        await _reload();
+      }
+    } catch (error) {
+      debugPrint('Gagal membuka hasil Quiz: $error');
+
+      _showMessage('Hasil Quiz belum dapat dibuka.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _openingResult = false;
+        });
+      }
+    }
+  }
+
+  // ===========================================
+  // KEMBALI
+  // ===========================================
+
+  void _goBack() {
+    if (!mounted || _openingResult) {
+      return;
+    }
+
+    Navigator.of(context).maybePop();
+  }
+
+  // ===========================================
+  // HEADER RIWAYAT QUIZ
+  // ===========================================
+
+  Widget _buildHeader() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Material(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(18),
+          elevation: 2,
+          shadowColor: colors.muted.withValues(alpha: 0.09),
+          child: InkWell(
+            onTap: _openingResult ? null : _goBack,
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              width: 49,
+              height: 49,
+              child: Icon(
+                Icons.arrow_back_ios_new_rounded,
+                color: colors.ink,
+                size: 23,
+              ),
+            ),
+          ),
+        ),
+
+        const SizedBox(width: 14),
+
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Riwayat Quiz',
+                style: TextStyle(
+                  color: colors.ink,
+                  fontSize: 27,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.9,
+                ),
+              ),
+
+              const SizedBox(height: 4),
+
+              Text(
+                'Pantau hasil latihanmu.',
+                style: TextStyle(
+                  color: colors.muted,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        IconButton(
+          tooltip: 'Muat ulang',
+          onPressed: _openingResult
+              ? null
+              : () {
+                  unawaited(_reload());
+                },
+          icon: Icon(Icons.refresh_rounded, color: colors.primary, size: 25),
+        ),
+      ],
+    );
+  }
+
+  // ===========================================
+  // WARNA SKOR
+  //
+  // Hijau: 80% atau lebih.
+  // Oranye: 60% sampai 79%.
+  // Merah: kurang dari 60%.
+  //
+  // Mengikuti status warna tema LastSeen.
+  // ===========================================
+
+  Color _scoreColor(QuizHistoryItem item) {
+    if (item.percentage >= 80) {
+      return colors.success;
+    }
+
+    if (item.percentage >= 60) {
+      return colors.warning;
+    }
+
+    return colors.error;
+  }
+
+  Color _scoreBackground(QuizHistoryItem item) {
+    if (item.percentage >= 80) {
+      return colors.successBackground;
+    }
+
+    if (item.percentage >= 60) {
+      return colors.warningBackground;
+    }
+
+    return colors.errorBackground;
+  }
+
+  // ===========================================
+  // KARTU RIWAYAT QUIZ
+  //
+  // Seluruh informasi berasal dari
+  // QuizHistoryItem yang tersimpan.
+  // ===========================================
+
+  Widget _buildHistoryCard(QuizHistoryItem item) {
+    final scoreColor = _scoreColor(item);
+
+    final scoreBackground = _scoreBackground(item);
+
+    final isPhrasebook = item.source == QuizHistorySource.phrasebook;
+
+    final topicName = item.topicName?.trim();
+
+    final showTopic = isPhrasebook && topicName != null && topicName.isNotEmpty;
+
+    return Semantics(
+      button: true,
+      enabled: !_openingResult,
+      child: Material(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(24),
+        child: InkWell(
+          onTap: _openingResult
+              ? null
+              : () {
+                  unawaited(_openResult(item));
+                },
+          borderRadius: BorderRadius.circular(24),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // =================================
+                // SUMBER DAN SKOR
+                // =================================
+
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 47,
+                      height: 47,
+                      decoration: BoxDecoration(
+                        color: isPhrasebook
+                            ? colors.infoBackground
+                            : colors.selected,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Icon(
+                        isPhrasebook
+                            ? Icons.forum_outlined
+                            : Icons.menu_book_rounded,
+                        color: isPhrasebook ? colors.secondary : colors.primary,
+                        size: 25,
+                      ),
+                    ),
+
+                    const SizedBox(width: 12),
+
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.sourceLabel,
+                            style: TextStyle(
+                              color: colors.ink,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+
+                          if (showTopic) ...[
+                            const SizedBox(height: 4),
+
+                            Text(
+                              topicName,
+                              style: TextStyle(
+                                color: colors.muted,
+                                fontSize: 12,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+
+                          const SizedBox(height: 5),
+
+                          Text(
+                            item.formattedDateTime,
+                            style: TextStyle(
+                              color: colors.muted,
+                              fontSize: 11,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(width: 8),
+
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scoreBackground,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Text(
+                        '${item.percentage}%',
+                        style: TextStyle(
+                          color: scoreColor,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 16),
+
+                // =================================
+                // PROGRESS SKOR
+                // =================================
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: LinearProgressIndicator(
+                    value: item.progress,
+                    minHeight: 7,
+                    backgroundColor: colors.border,
+                    color: scoreColor,
+                    semanticsLabel: 'Skor Quiz',
+                    semanticsValue: '${item.percentage} persen',
+                  ),
+                ),
+
+                const SizedBox(height: 13),
+
+                // =================================
+                // STATISTIK SESI
+                // =================================
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${item.totalQuestions} soal',
+                      style: TextStyle(
+                        color: colors.muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.check_circle_rounded,
+                          color: colors.success,
+                          size: 16,
+                        ),
+
+                        const SizedBox(width: 4),
+
+                        Text(
+                          '${item.correctAnswers} benar',
+                          style: TextStyle(
+                            color: colors.success,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.cancel_rounded,
+                          color: colors.error,
+                          size: 16,
+                        ),
+
+                        const SizedBox(width: 4),
+
+                        Text(
+                          '${item.wrongAnswers} salah',
+                          style: TextStyle(
+                            color: colors.error,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 12),
+
+                Divider(color: colors.border, height: 1),
+
+                const SizedBox(height: 10),
+
+                // =================================
+                // LIHAT DETAIL HASIL
+                // =================================
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Lihat detail hasil',
+                        style: TextStyle(
+                          color: colors.primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: colors.primary,
+                      size: 21,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ===========================================
+  // EMPTY STATE
+  //
+  // Ditampilkan jika pengguna belum
+  // memiliki riwayat Quiz.
+  //
+  // Tidak menggunakan contoh hasil dummy.
+  // ===========================================
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.all(25),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 95,
+              height: 95,
+              decoration: BoxDecoration(
+                color: colors.selected,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.history_rounded,
+                color: colors.primary,
+                size: 48,
+              ),
+            ),
+
+            const SizedBox(height: 22),
+
+            Text(
+              'Belum ada riwayat Quiz',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.ink,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            Text(
+              'Selesaikan Quiz pertamamu '
+              'untuk melihat hasil latihan '
+              'dan perkembangan skormu di sini.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.muted, fontSize: 13, height: 1.6),
+            ),
+
+            const SizedBox(height: 24),
+
+            SizedBox(
+              width: double.infinity,
+              height: 51,
+              child: ElevatedButton(
+                onPressed: _goBack,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: colors.brandPrimary,
+                  foregroundColor: colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(27),
+                  ),
+                ),
+                child: const Text(
+                  'Kembali ke Learn',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===========================================
+  // ERROR STATE
+  //
+  // Kesalahan membaca penyimpanan
+  // tidak dianggap sebagai riwayat kosong.
+  //
+  // Tidak menghapus data secara otomatis.
+  // ===========================================
+
+  Widget _buildErrorState() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(25),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 90,
+              height: 90,
+              decoration: BoxDecoration(
+                color: colors.errorBackground,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.error_outline_rounded,
+                color: colors.error,
+                size: 45,
+              ),
+            ),
+
+            const SizedBox(height: 22),
+
+            Text(
+              'Riwayat gagal dimuat',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.ink,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            Text(
+              'Riwayat Quiz belum dapat dibaca. '
+              'Silakan coba muat ulang.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.muted, fontSize: 13, height: 1.5),
+            ),
+
+            const SizedBox(height: 24),
+
+            SizedBox(
+              width: double.infinity,
+              height: 51,
+              child: ElevatedButton(
+                onPressed: () {
+                  unawaited(_reload());
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: colors.brandPrimary,
+                  foregroundColor: colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(27),
+                  ),
+                ),
+                child: const Text(
+                  'Coba muat ulang',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===========================================
+  // DAFTAR RIWAYAT
+  //
+  // Data sudah diurutkan dari terbaru
+  // melalui QuizHistoryStore.load().
+  //
+  // ListView.builder digunakan agar
+  // daftar tidak dibangun sekaligus.
+  // ===========================================
+
+  Widget _buildHistoryList(List<QuizHistoryItem> items) {
+    return RefreshIndicator(
+      onRefresh: _reload,
+      color: colors.primary,
+      backgroundColor: colors.surface,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 25),
+        itemCount: items.length + 1,
+        itemBuilder: (context, index) {
+          // =================================
+          // JUMLAH SESI YANG TERSIMPAN
+          // =================================
+
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${items.length} sesi Quiz',
+                      style: TextStyle(
+                        color: colors.ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+
+                  Text(
+                    'Terbaru',
+                    style: TextStyle(
+                      color: colors.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final item = items[index - 1];
+
+          return Padding(
+            key: ValueKey(item.id),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _buildHistoryCard(item),
+          );
+        },
+      ),
+    );
+  }
+
+  // ===========================================
+  // KONTEN RIWAYAT QUIZ
+  // ===========================================
+
+  Widget _buildContent() {
+    return FutureBuilder<List<QuizHistoryItem>>(
+      future: _historyFuture,
+      builder: (context, snapshot) {
+        // =====================================
+        // LOADING PERTAMA
+        // =====================================
+
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return Center(
+            child: CircularProgressIndicator(color: colors.primary),
+          );
+        }
+
+        // =====================================
+        // ERROR
+        // =====================================
+
+        if (snapshot.connectionState == ConnectionState.done &&
+            snapshot.hasError) {
+          return _buildErrorState();
+        }
+
+        final items = snapshot.data;
+
+        if (items == null) {
+          return _buildErrorState();
+        }
+
+        // =====================================
+        // EMPTY STATE
+        // =====================================
+
+        if (items.isEmpty) {
+          return _buildEmptyState();
+        }
+
+        // =====================================
+        // RIWAYAT AKTUAL
+        // =====================================
+
+        return Column(
+          children: [
+            if (snapshot.connectionState == ConnectionState.waiting)
+              LinearProgressIndicator(
+                minHeight: 2,
+                color: colors.primary,
+                backgroundColor: colors.selected,
+              ),
+
+            Expanded(child: _buildHistoryList(items)),
+          ],
+        );
+      },
+    );
+  }
+
+  // ===========================================
+  // HALAMAN UTAMA RIWAYAT QUIZ
+  //
+  // Tidak menambahkan bottom navigation baru.
+  //
+  // Pengguna dapat kembali melalui tombol
+  // Back atau tombol kembali di header.
+  // ===========================================
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope<void>(
+      canPop: !_openingResult,
+      child: Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+                child: _buildHeader(),
+              ),
+
+              const SizedBox(height: 18),
+
+              if (_openingResult)
+                LinearProgressIndicator(
+                  minHeight: 2,
+                  color: colors.primary,
+                  backgroundColor: colors.selected,
+                ),
+
+              Expanded(child: _buildContent()),
+            ],
+          ),
         ),
       ),
     );
