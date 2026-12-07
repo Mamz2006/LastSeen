@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../nav.dart';
 import '../services/learning_store.dart';
 import '../services/pdf_history_store.dart';
+import '../services/quiz_history_store.dart';
 import '../services/settings_store.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_extensions.dart';
@@ -56,6 +57,10 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   int _pdfCount = 0;
   String _pdfStorageSize = '0 B';
   bool _pdfStorageFailed = false;
+  int _quizCount = 0;
+  bool _quizStorageFailed = false;
+  bool _sheetOpen = false;
+  bool _foreground = true;
   int _audioSession = 0;
   bool _loading = true;
   bool _busy = false;
@@ -97,6 +102,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     LearningStore.changes.addListener(_onStoreChanged);
     PdfHistoryStore.changes.addListener(_onStoreChanged);
+    QuizHistoryStore.changes.addListener(_onStoreChanged);
+    SettingsStore.notifier.addListener(_onSettingsChanged);
     _reload();
   }
 
@@ -119,10 +126,10 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
       _reload();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+    } else {
       _stopTestAudio();
     }
   }
@@ -132,10 +139,39 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     LearningStore.changes.removeListener(_onStoreChanged);
     PdfHistoryStore.changes.removeListener(_onStoreChanged);
+    QuizHistoryStore.changes.removeListener(_onStoreChanged);
+    _reloadGeneration++;
     ++_audioSession;
     _reloadTimer?.cancel();
     _tts.stop();
     super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() => _settings = SettingsStore.notifier.value);
+  }
+
+  // Semua sheet menggunakan pengunci yang sama.
+  Future<T?> _showSettingsSheet<T>({required WidgetBuilder builder}) async {
+    if (!mounted ||
+        !_tabVisible ||
+        !_foreground ||
+        _busy ||
+        _sheetOpen ||
+        ModalRoute.of(context)?.isCurrent == false)
+      return null;
+    _sheetOpen = true;
+    try {
+      return await showModalBottomSheet<T>(
+        context: context,
+        backgroundColor: AppColors.transparent,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: builder,
+      );
+    } finally {
+      _sheetOpen = false;
+    }
   }
 
   void _onStoreChanged() {
@@ -158,6 +194,11 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         LearningStore.load(),
       ]);
 
+      if (!SettingsStore.notifier.value.defaultEnglishToIndonesian) {
+        await SettingsStore.update(
+          (current) => current.copyWith(defaultEnglishToIndonesian: true),
+        );
+      }
       // Kegagalan membaca PDF tidak menghalangi pengaturan lain.
       int pdfCount = 0;
       String pdfSize = '0 B';
@@ -172,6 +213,14 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         }
       }
 
+      int quizCount = 0;
+      bool quizFailed = false;
+      try {
+        quizCount = await QuizHistoryStore.getCount();
+      } catch (error) {
+        debugPrint('Gagal membaca riwayat Quiz: $error');
+        quizFailed = true;
+      }
       if (!mounted || generation != _reloadGeneration) return;
 
       setState(() {
@@ -181,6 +230,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         _pdfCount = pdfCount;
         _pdfStorageSize = pdfSize;
         _pdfStorageFailed = pdfFailed;
+        _quizCount = quizCount;
+        _quizStorageFailed = quizFailed;
         _loading = false;
       });
     } catch (_) {
@@ -266,34 +317,37 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   }
 
   bool _isAudioActive(int session) => mounted && session == _audioSession;
+  bool _canTestAudio(int session) =>
+      _isAudioActive(session) && _tabVisible && _foreground && _sheetOpen;
 
   Future<void> _stopTestAudio() async {
-    final session = ++_audioSession;
+    ++_audioSession;
+    if (mounted && _speakingTest) setState(() => _speakingTest = false);
     try {
       await _tts.stop();
     } catch (_) {}
-    if (_isAudioActive(session) && _speakingTest) {
-      setState(() => _speakingTest = false);
-    }
   }
 
   Future<void> _playTestAudio(
     double rate, {
     VoidCallback? onStateChanged,
   }) async {
-    if (!mounted || _speakingTest) return;
+    if (!mounted ||
+        _speakingTest ||
+        !_tabVisible ||
+        !_foreground ||
+        !_sheetOpen)
+      return;
     final session = ++_audioSession;
     setState(() => _speakingTest = true);
     onStateChanged?.call();
     try {
       await _tts.stop();
-      if (!_isAudioActive(session)) return;
-      final language = _settings.defaultEnglishToIndonesian ? 'en-US' : 'id-ID';
-      final sampleText = _settings.defaultEnglishToIndonesian
-          ? 'Learning new words every day builds confidence.'
-          : 'Belajar kosakata setiap hari meningkatkan kepercayaan diri.';
+      if (!_canTestAudio(session)) return;
+      const language = 'en-US';
+      const sampleText = 'Learning new words every day builds confidence.';
       final available = await _tts.isLanguageAvailable(language);
-      if (!_isAudioActive(session)) return;
+      if (!_canTestAudio(session)) return;
       if (available != true) {
         _showSnack(
           _tr(
@@ -304,15 +358,15 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         return;
       }
       await _tts.setLanguage(language);
-      if (!_isAudioActive(session)) return;
+      if (!_canTestAudio(session)) return;
       await _tts.setSpeechRate(rate);
-      if (!_isAudioActive(session)) return;
+      if (!_canTestAudio(session)) return;
       await _tts.setPitch(1.0);
-      if (!_isAudioActive(session)) return;
+      if (!_canTestAudio(session)) return;
       await _tts.setVolume(1.0);
-      if (!_isAudioActive(session)) return;
+      if (!_canTestAudio(session)) return;
       await _tts.awaitSpeakCompletion(true);
-      if (!_isAudioActive(session)) return;
+      if (!_canTestAudio(session)) return;
       await _tts.speak(sampleText);
     } catch (_) {
       if (_isAudioActive(session)) {
@@ -339,10 +393,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     if (_busy) return;
     _triggerHaptic();
 
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    await _showSettingsSheet<void>(
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -577,10 +628,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     if (_busy) return;
     _triggerHaptic();
 
-    final selected = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    final selected = await _showSettingsSheet<String>(
       builder: (sheetContext) {
         return _SheetContainer(
           surface: _surface,
@@ -693,10 +741,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       (21, 30, '21:30'),
     ];
 
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    final saved = await _showSettingsSheet<bool>(
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -1052,10 +1097,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       return;
     }
 
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    final selected = await _showSettingsSheet<int>(
       builder: (sheetContext) {
         return _SheetContainer(
           surface: _surface,
@@ -1117,80 +1159,66 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // MODAL: ARAH BAHASA BAWAAN
   // ==========================================
 
-  Future<void> _openLanguageSheet() async {
-    if (_busy) return;
-    _triggerHaptic();
+  String _modeLabel(TranslationMode mode) => switch (mode) {
+    TranslationMode.online => 'Online',
+    TranslationMode.offline => 'Offline',
+    TranslationMode.automatic => 'Auto',
+  };
 
-    final selected = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return _SheetContainer(
-          surface: _surface,
-          ink: _ink,
-          muted: _muted,
-          border: _border,
-          title: _tr('Arah bahasa bawaan', 'Default translation direction'),
-          subtitle: _tr(
-            'Menentukan bahasa sumber dan tujuan saat memulai terjemahan atau pemindaian.',
-            'Sets source and target languages for translation and scanning.',
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _SheetOptionTile(
-                icon: Icons.translate_rounded,
-                title: 'English → Indonesia',
-                subtitle: _tr(
-                  'Cocok untuk membaca teks, buku, atau dokumen Inggris',
-                  'Ideal for reading English texts, books, or documents',
-                ),
-                selected: _settings.defaultEnglishToIndonesian,
+  Future<void> _openTranslationModeSheet() async {
+    final selected = await _showSettingsSheet<TranslationMode>(
+      builder: (sheetContext) => _SheetContainer(
+        surface: _surface,
+        ink: _ink,
+        muted: _muted,
+        border: _border,
+        title: _tr('Mode terjemahan', 'Translation mode'),
+        subtitle: _tr(
+          'Preferensi saja. Model dan API belum terintegrasi.',
+          'Preference only. Models and API are not integrated yet.',
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: TranslationMode.values.map((mode) {
+            final description = switch (mode) {
+              TranslationMode.online => _tr(
+                'Menggunakan API setelah tersedia',
+                'Use API when available',
+              ),
+              TranslationMode.offline => _tr(
+                'Menggunakan model lokal setelah tersedia',
+                'Use local model when available',
+              ),
+              TranslationMode.automatic => _tr(
+                'Utamakan model lokal jika tersedia',
+                'Prefer local model when available',
+              ),
+            };
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _SheetOptionTile(
+                icon: mode == TranslationMode.online
+                    ? Icons.cloud_outlined
+                    : mode == TranslationMode.offline
+                    ? Icons.offline_pin_outlined
+                    : Icons.auto_awesome_rounded,
+                title: _modeLabel(mode),
+                subtitle: description,
+                selected: _settings.translationMode == mode,
                 surfaceSoft: _surfaceSoft,
                 ink: _ink,
                 muted: _muted,
                 border: _border,
                 isDark: _isDark,
-                onTap: () => Navigator.of(sheetContext).pop(true),
+                onTap: () => Navigator.of(sheetContext).pop(mode),
               ),
-              const SizedBox(height: 10),
-              _SheetOptionTile(
-                icon: Icons.g_translate_rounded,
-                title: 'Indonesia → English',
-                subtitle: _tr(
-                  'Cocok untuk menyusun kalimat atau terjemahan ke Inggris',
-                  'Ideal for composing sentences or translating to English',
-                ),
-                selected: !_settings.defaultEnglishToIndonesian,
-                surfaceSoft: _surfaceSoft,
-                ink: _ink,
-                muted: _muted,
-                border: _border,
-                isDark: _isDark,
-                onTap: () => Navigator.of(sheetContext).pop(false),
-              ),
-            ],
-          ),
-        );
-      },
+            );
+          }).toList(),
+        ),
+      ),
     );
-
-    if (selected == null || !mounted) return;
-    if (selected == _settings.defaultEnglishToIndonesian) return;
-
-    await _updateSetting(
-      (s) => s.copyWith(defaultEnglishToIndonesian: selected),
-      feedback: selected
-          ? _tr(
-              'Arah bahasa: English → Indonesia.',
-              'Direction: English → Indonesia.',
-            )
-          : _tr(
-              'Arah bahasa: Indonesia → English.',
-              'Direction: Indonesia → English.',
-            ),
-    );
+    if (!mounted || selected == null) return;
+    await _updateSetting((s) => s.copyWith(translationMode: selected));
   }
 
   // ==========================================
@@ -1209,10 +1237,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       (0.58, _tr('Cepat', 'Fast')),
     ];
 
-    final savedRate = await showModalBottomSheet<double>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    final savedRate = await _showSettingsSheet<double>(
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -1440,10 +1465,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   void _openStorageSummarySheet() {
     _triggerHaptic();
 
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    _showSettingsSheet<void>(
       builder: (sheetContext) {
         return _SheetContainer(
           surface: _surface,
@@ -1504,6 +1526,13 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                 ),
                 Divider(height: 22, color: _border),
                 _summaryRow(
+                  label: _tr('Riwayat Quiz', 'Quiz history'),
+                  value: _quizStorageFailed
+                      ? _tr('Gagal dimuat', 'Failed to load')
+                      : _tr('$_quizCount sesi', '$_quizCount sessions'),
+                ),
+                Divider(height: 22, color: _border),
+                _summaryRow(
                   label: _tr('Streak aktif', 'Active streak'),
                   value: _tr(
                     '${_snapshot.streakDays} hari',
@@ -1561,7 +1590,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         _badgeBg(AppColors.lightSelected, AppColors.darkSelected),
         _tr('1. Pindai Teks dengan Kamera', '1. Scan Text with Camera'),
         _tr(
-          'Gunakan tab Scan untuk membaca teks bahasa Inggris atau Indonesia secara langsung atau dari foto galeri.',
+          'Gunakan tab Scan untuk membaca teks bahasa Inggris secara langsung atau dari foto galeri.',
           'Use the Scan tab to capture text directly with your camera or from your gallery.',
         ),
       ),
@@ -1593,10 +1622,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       ),
     ];
 
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    _showSettingsSheet<void>(
       builder: (sheetContext) {
         return _SheetContainer(
           surface: _surface,
@@ -1672,10 +1698,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   void _openPrivacySheet() {
     _triggerHaptic();
 
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    _showSettingsSheet<void>(
       builder: (sheetContext) {
         return _SheetContainer(
           surface: _surface,
@@ -1752,10 +1775,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   }) async {
     _triggerHaptic();
 
-    final confirmed = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      isScrollControlled: true,
+    final confirmed = await _showSettingsSheet<bool>(
       builder: (sheetContext) {
         return _SheetContainer(
           surface: _surface,
@@ -1829,7 +1849,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       confirmColor: colors.brandPrimary,
     );
 
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !mounted || _busy) return;
 
     setState(() => _busy = true);
     try {
@@ -1867,7 +1887,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       confirmColor: orange,
     );
 
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !mounted || _busy) return;
 
     setState(() => _busy = true);
     try {
@@ -1902,7 +1922,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       confirmColor: red,
     );
 
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !mounted || _busy) return;
 
     setState(() => _busy = true);
     try {
@@ -1967,6 +1987,34 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   // ==========================================
   // WIDGET: HEADER
   // ==========================================
+
+  Future<void> _clearQuizHistory() async {
+    if (_busy || _sheetOpen) return;
+    final confirmed = await _confirmAction(
+      title: _tr('Hapus riwayat Quiz?', 'Clear quiz history?'),
+      description: _tr(
+        'Seluruh hasil Quiz lokal akan dihapus permanen. Kosakata, target dan streak tidak berubah.',
+        'All local quiz results will be permanently deleted. Vocabulary, goals and streak remain unchanged.',
+      ),
+      confirmLabel: _tr('Hapus riwayat', 'Clear history'),
+      confirmColor: red,
+    );
+    if (!mounted || !confirmed || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await QuizHistoryStore.clearHistory();
+      await _reload();
+      _showSnack(_tr('Riwayat Quiz dibersihkan.', 'Quiz history cleared.'));
+    } catch (error) {
+      debugPrint('Gagal menghapus riwayat Quiz: $error');
+      _showSnack(
+        _tr('Gagal menghapus riwayat Quiz.', 'Failed to clear quiz history.'),
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Widget _buildHeader() {
     return Column(
@@ -2100,10 +2148,34 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.local_fire_department_rounded,
-                            color: Color(0xFFFFD43B),
-                            size: 16,
+                          ShaderMask(
+                            blendMode: BlendMode.srcIn,
+                            shaderCallback: (bounds) => LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: _snapshot.streakDays > 0
+                                  ? const [
+                                      Color(0xFFFFD43B),
+                                      Color(0xFFFF9600),
+                                      Color(0xFFFF7800),
+                                    ]
+                                  : _isDark
+                                  ? const [
+                                      Color(0xFFA1AAC3),
+                                      Color(0xFF8993AA),
+                                      Color(0xFF69748D),
+                                    ]
+                                  : const [
+                                      Color(0xFFD1D5DB),
+                                      Color(0xFFADB5C2),
+                                      Color(0xFF929CAD),
+                                    ],
+                            ).createShader(bounds),
+                            child: const Icon(
+                              Icons.local_fire_department_rounded,
+                              color: AppColors.white,
+                              size: 16,
+                            ),
                           ),
                           const SizedBox(width: 5),
                           Text(
@@ -2313,7 +2385,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     bool isDestructive = false,
   }) {
     return InkWell(
-      onTap: _busy ? null : onTap,
+      onTap: _busy || _sheetOpen ? null : onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
@@ -2391,7 +2463,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     required ValueChanged<bool> onChanged,
   }) {
     return InkWell(
-      onTap: _busy ? null : () => onChanged(!value),
+      onTap: _busy || _sheetOpen ? null : () => onChanged(!value),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
@@ -2429,7 +2501,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
             const SizedBox(width: 10),
             Switch(
               value: value,
-              onChanged: _busy ? null : onChanged,
+              onChanged: _busy || _sheetOpen ? null : onChanged,
               activeThumbColor: AppColors.white,
               activeTrackColor: colors.brandPrimary,
               inactiveThumbColor: AppColors.white,
@@ -2527,14 +2599,25 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               AppColors.darkSelected,
                             ),
                             title: _tr(
-                              'Arah bahasa bawaan',
-                              'Default language direction',
+                              'Bahasa terjemahan',
+                              'Translation language',
                             ),
-                            subtitle: _settings.languageDirectionLabel,
-                            trailingBadge: _settings.defaultEnglishToIndonesian
-                                ? 'EN → ID'
-                                : 'ID → EN',
-                            onTap: _openLanguageSheet,
+                            subtitle: 'English → Indonesia',
+                            trailingBadge: 'EN → ID',
+                          ),
+                          _navigationTile(
+                            icon: Icons.public_rounded,
+                            iconColor: primary,
+                            iconBg: _pillBg,
+                            title: _tr('Mode terjemahan', 'Translation mode'),
+                            subtitle: _tr(
+                              'Preferensi • Integrasi belum aktif',
+                              'Preference • Integration pending',
+                            ),
+                            trailingBadge: _modeLabel(
+                              _settings.translationMode,
+                            ),
+                            onTap: _openTranslationModeSheet,
                           ),
                           _switchTile(
                             icon: Icons.document_scanner_outlined,
@@ -2828,6 +2911,23 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                             ),
                             isDestructive: true,
                             onTap: kIsWeb ? null : _clearPdfHistory,
+                          ),
+                          _navigationTile(
+                            icon: Icons.history_rounded,
+                            iconColor: red,
+                            iconBg: colors.errorBackground,
+                            title: _tr(
+                              'Hapus riwayat Quiz',
+                              'Clear quiz history',
+                            ),
+                            subtitle: _tr(
+                              'Hapus hasil Quiz lokal tanpa mengubah progres belajar',
+                              'Delete local quiz results without changing study progress',
+                            ),
+                            isDestructive: true,
+                            onTap: _quizStorageFailed || _quizCount > 0
+                                ? _clearQuizHistory
+                                : null,
                           ),
                         ]),
 
