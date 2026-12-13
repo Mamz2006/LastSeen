@@ -67,7 +67,7 @@ class OfflineLanguagePack {
 // ==============================================
 
 class AppSettings {
-  static const String defaultApiBaseUrl = 'http://10.110.8.125:8000R-';
+  static const String defaultApiBaseUrl = 'https://pristine-yanking-relearn.ngrok-free.dev';
 
   // ==========================================
   // PROFIL PENGGUNA
