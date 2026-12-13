@@ -1,6 +1,13 @@
+include: package:flutter_lints/flutter.yaml
+
 analyzer:
   exclude:
     - build/**
     - android/**
     - web/**
-include: package:flutter_lints/flutter.yaml
+  errors:
+    deprecated_member_use: ignore
+
+linter:
+  rules:
+    curly_braces_in_flow_control_structures: false

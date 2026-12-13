@@ -10,33 +10,11 @@ import 'package:share_plus/share_plus.dart';
 import '../nav.dart';
 import '../services/learning_store.dart';
 import '../services/settings_store.dart';
+import '../services/translation_service.dart';
 import '../theme/theme_extensions.dart';
 
 // ==================================================
 // LASTSEEN - HASIL SCAN
-//
-// 1. Menerima teks OCR dari kamera dan galeri.
-// 2. Membacakan teks asli menggunakan TTS.
-// 3. Menampilkan terjemahan jika data sudah ada.
-// 4. Membacakan hasil terjemahan.
-// 5. Menyimpan kata ke Library melalui LearningStore.
-// 6. Tidak menggunakan Google ML Kit Translation.
-// 7. Mendukung koreksi teks hasil OCR.
-// 8. Menyalin teks asli dan terjemahan.
-// 9. Preview foto dengan zoom dan pan.
-// 10. Arah bahasa English -> Indonesia.
-// 11. Autoplay hanya hasil terjemahan.
-// 12. Pengelolaan lifecycle audio.
-//
-// Tidak menggunakan hasil terjemahan dummy.
-// Desain utama tetap dipertahankan.
-// ==================================================
-
-// ==================================================
-// TRANSLATION CALLBACK
-//
-// Digunakan ketika model penerjemah asli
-// sudah siap diintegrasikan.
 // ==================================================
 
 typedef OcrTranslateText = Future<String> Function(
@@ -47,27 +25,11 @@ typedef OcrTranslateText = Future<String> Function(
 
 class S05OcrReview extends StatefulWidget {
   final String? initialText;
-
   final String? imagePath;
-
-  // Dipertahankan agar pemanggilan dari
-  // Smart Scan lama tetap kompatibel.
   final bool? englishToIndonesian;
-
-  // Diisi dari sistem penerjemahan asli.
   final String? translatedText;
-
-  // Arti kata yang diberikan sistem penerjemahan.
   final Map<String, String> wordMeanings;
-
-  // Callback penerjemah untuk integrasi berikutnya.
   final OcrTranslateText? translator;
-
-  // Informasi sumber OCR bersifat opsional.
-  //
-  // Contoh:
-  // Kamera
-  // Galeri
   final String? sourceLabel;
 
   const S05OcrReview({
@@ -104,58 +66,37 @@ class _S05OcrReviewState extends State<S05OcrReview>
   // ==================================================
 
   List<StudyWord> _savedWords = [];
-
   Map<String, String> _wordMeanings = {};
 
   int _loadGeneration = 0;
-
   int _audioGeneration = 0;
-
   int _translationGeneration = 0;
 
   bool _ready = false;
-
   bool _visible = true;
-
   bool _foreground = true;
-
   bool _saving = false;
-
   bool _speaking = false;
-
   bool _speakingOriginal = false;
-
   bool _translating = false;
-
   bool _editing = false;
-
   bool _photoOpen = false;
-
   bool _textEdited = false;
 
   late String _originalText;
-
   String _translatedText = '';
-
   String? _translationError;
 
   // ==================================================
-  // ARAH BAHASA
-  //
-  // Mengikuti cakupan SRS:
-  // English -> Indonesia.
+  // ARAH BAHASA (English -> Indonesia)
   // ==================================================
 
   static const String _sourceLanguage = 'English';
-
   static const String _targetLanguage = 'Indonesia';
-
   static const String _sourceCode = 'en';
-
   static const String _targetCode = 'id';
 
   bool get _hasTranslation => _translatedText.trim().isNotEmpty;
-
   bool get _hasOriginalText => _originalText.trim().isNotEmpty;
 
   bool get _sentenceSaved =>
@@ -166,7 +107,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
   bool get _hasUnsavedWords => _scannedWords.any((word) {
     final meaning = _getMeaning(word);
-
     return meaning.isNotEmpty && !_isSaved(word, meaning);
   });
 
@@ -193,24 +133,16 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     _originalText = widget.initialText?.trim() ?? '';
 
-    // Terjemahan dari pemanggilan lama hanya
-    // digunakan apabila arah bahasa sesuai.
-    //
-    // Mencegah hasil Indonesia -> English
-    // ditampilkan sebagai English -> Indonesia.
-
     final compatibleDirection =
         widget.englishToIndonesian ??
         SettingsStore.notifier.value.defaultEnglishToIndonesian;
 
     if (compatibleDirection) {
       _translatedText = widget.translatedText?.trim() ?? '';
-
       _wordMeanings = Map<String, String>.from(widget.wordMeanings);
     }
 
     WidgetsBinding.instance.addObserver(this);
-
     LearningStore.changes.addListener(_onWordsChanged);
 
     _initialize();
@@ -221,7 +153,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       await SettingsStore.load();
     } catch (error) {
       debugPrint('Gagal memuat pengaturan OCR: $error');
-
       _showMessage('Pengaturan belum berhasil dimuat.');
     }
 
@@ -235,13 +166,14 @@ class _S05OcrReviewState extends State<S05OcrReview>
       _ready = true;
     });
 
-    // ==============================================
-    // AUTOPLAY
-    //
-    // Hanya membacakan hasil terjemahan.
-    // Tidak membacakan teks asli secara otomatis
-    // ketika hasil terjemahan belum tersedia.
-    // ==============================================
+    if (_hasOriginalText && !_hasTranslation) {
+      await _translateOriginal();
+      return;
+    }
+
+    if (_hasTranslation && _wordMeanings.isEmpty && _scannedWords.isNotEmpty) {
+      unawaited(_fetchWordMeaningsOnly());
+    }
 
     if (_hasTranslation &&
         SettingsStore.notifier.value.autoPlayAudio &&
@@ -288,16 +220,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     return mounted && generation == _audioGeneration && _canPlayAudio;
   }
 
-  // ==================================================
-  // AUDIO
-  //
-  // Teks asli menggunakan English.
-  // Terjemahan menggunakan Indonesia.
-  //
-  // Setiap proses asynchronous diperiksa
-  // agar sesi lama tidak mengganggu sesi baru.
-  // ==================================================
-
   Future<void> _playAudio({
     required String text,
     required bool isOriginal,
@@ -311,39 +233,27 @@ class _S05OcrReviewState extends State<S05OcrReview>
       if (!automatic) {
         _showMessage('Belum ada teks untuk dibacakan.');
       }
-
       return;
     }
-
-    // Mencegah autoplay mengulang audio
-    // yang sedang diputar.
 
     if (automatic && _speaking) {
       return;
     }
 
     final languageCode = isOriginal ? 'en-US' : 'id-ID';
-
     final generation = ++_audioGeneration;
 
     setState(() {
       _speaking = true;
-
       _speakingOriginal = isOriginal;
     });
 
     try {
       await _tts.stop();
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       final available = await _tts.isLanguageAvailable(languageCode);
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       if (available != true) {
         _showMessage(
@@ -351,39 +261,23 @@ class _S05OcrReviewState extends State<S05OcrReview>
               ? 'Pelafalan Bahasa Inggris belum tersedia.'
               : 'Pelafalan Bahasa Indonesia belum tersedia.',
         );
-
         return;
       }
 
       await _tts.setLanguage(languageCode);
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       await _tts.setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       await _tts.setVolume(1.0);
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       await _tts.setPitch(1.0);
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       await _tts.awaitSpeakCompletion(true);
-
-      if (!_isAudioActive(generation)) {
-        return;
-      }
+      if (!_isAudioActive(generation)) return;
 
       await _tts.speak(value);
     } catch (error) {
@@ -399,52 +293,33 @@ class _S05OcrReviewState extends State<S05OcrReview>
       if (mounted && generation == _audioGeneration) {
         setState(() {
           _speaking = false;
-
           _speakingOriginal = false;
         });
       }
     }
   }
 
-  // ==================================================
-  // TOGGLE ORIGINAL AUDIO
-  // ==================================================
-
   Future<void> _toggleOriginalAudio() async {
-    if (!_hasOriginalText || !_ready) {
-      return;
-    }
+    if (!_hasOriginalText || !_ready) return;
 
     if (_speaking && _speakingOriginal) {
       await _stopAudio();
-
       return;
     }
 
     await _playAudio(text: _originalText, isOriginal: true);
   }
 
-  // ==================================================
-  // TOGGLE TRANSLATION AUDIO
-  // ==================================================
-
   Future<void> _toggleTranslationAudio() async {
-    if (!_hasTranslation || !_ready) {
-      return;
-    }
+    if (!_hasTranslation || !_ready) return;
 
     if (_speaking && !_speakingOriginal) {
       await _stopAudio();
-
       return;
     }
 
     await _playAudio(text: _translatedText, isOriginal: false);
   }
-
-  // ==================================================
-  // STOP AUDIO
-  // ==================================================
 
   Future<void> _stopAudio() async {
     _audioGeneration++;
@@ -452,7 +327,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     if (mounted && _speaking) {
       setState(() {
         _speaking = false;
-
         _speakingOriginal = false;
       });
     }
@@ -461,30 +335,20 @@ class _S05OcrReviewState extends State<S05OcrReview>
       await _tts.stop();
     } catch (error) {
       debugPrint('Gagal menghentikan audio OCR: $error');
-
-      // Audio tidak mengganggu navigasi.
     }
   }
 
   // ==================================================
-  // BACK
+  // BACK & PESAN
   // ==================================================
 
   Future<void> _goBack() async {
-    if (_saving || _editing || _photoOpen) {
-      return;
-    }
+    if (_saving || _editing || _photoOpen) return;
 
     await _stopAudio();
-
     if (!mounted) return;
-
     await Navigator.of(context).maybePop();
   }
-
-  // ==================================================
-  // PESAN
-  // ==================================================
 
   void _showMessage(String message) {
     if (!mounted) return;
@@ -540,7 +404,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
   Future<bool> _persistPair(String source, String target) async {
     final english = source.trim();
-
     final indonesia = target.trim();
 
     if (english.isEmpty || indonesia.isEmpty) {
@@ -548,7 +411,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     }
 
     await _loadSavedWords();
-
     if (!mounted) return false;
 
     if (_isSaved(english, indonesia)) {
@@ -559,32 +421,18 @@ class _S05OcrReviewState extends State<S05OcrReview>
       await LearningStore.addWord(word: english, meaning: indonesia);
     } catch (_) {
       await _loadSavedWords();
-
       if (_isSaved(english, indonesia)) {
         return false;
       }
-
       rethrow;
     }
 
     await _loadSavedWords();
-
     return true;
   }
 
   // ==================================================
   // EDIT TEKS HASIL OCR
-  //
-  // Pengguna dapat memperbaiki teks yang
-  // salah terbaca oleh OCR.
-  //
-  // Jika teks berubah:
-  // - Hasil terjemahan lama dibatalkan.
-  // - Arti kata lama dibersihkan.
-  // - Kosakata dihitung ulang.
-  //
-  // Tidak mengubah gambar asli.
-  // Tidak menghapus kosakata Library.
   // ==================================================
 
   Future<void> _editOriginalText() async {
@@ -598,7 +446,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     try {
       await _stopAudio();
-
       if (!mounted) return;
 
       final editedText = await showDialog<String>(
@@ -611,36 +458,29 @@ class _S05OcrReviewState extends State<S05OcrReview>
       }
 
       final text = editedText.trim();
-
       if (text.isEmpty || text == _originalText) {
         return;
       }
-
-      // Membatalkan proses terjemahan lama.
 
       _translationGeneration++;
 
       setState(() {
         _originalText = text;
-
         _translatedText = '';
-
         _wordMeanings = {};
-
         _translationError = null;
-
         _translating = false;
-
         _textEdited = true;
+        _editing = false;
       });
 
-      _showMessage('Teks hasil OCR berhasil diperbarui.');
+      _showMessage('Teks hasil OCR diperbarui. Menerjemahkan ulang...');
+      await _translateOriginal();
     } catch (error) {
       debugPrint('Gagal mengedit teks OCR: $error');
-
       _showMessage('Teks hasil OCR gagal diperbarui.');
     } finally {
-      if (mounted) {
+      if (mounted && _editing) {
         setState(() {
           _editing = false;
         });
@@ -649,13 +489,51 @@ class _S05OcrReviewState extends State<S05OcrReview>
   }
 
   // ==================================================
-  // TRANSLATE ORIGINAL TEXT
-  //
-  // Menggunakan model asli melalui callback.
-  //
-  // Tidak menggunakan dataset atau
-  // terjemahan dummy.
+  // TRANSLATE ORIGINAL TEXT + KOSAKATA (/translate)
   // ==================================================
+
+  Future<void> _fetchWordMeaningsOnly() async {
+    final words = _scannedWords;
+    if (words.isEmpty) return;
+
+    final generation = _translationGeneration;
+    try {
+      final customTranslator = widget.translator;
+      final meanings = <String, String>{};
+
+      if (customTranslator != null) {
+        for (final word in words) {
+          final translated = (await customTranslator(
+            word,
+            _sourceCode,
+            _targetCode,
+          )).trim();
+          if (translated.isNotEmpty) {
+            meanings[word] = translated;
+          }
+        }
+      } else {
+        final batch = await TranslationService.translateBatch(
+          words,
+          sourceLang: _sourceCode,
+          targetLang: _targetCode,
+        );
+        for (int i = 0; i < words.length && i < batch.length; i++) {
+          final meaning = batch[i].trim();
+          if (meaning.isNotEmpty) {
+            meanings[words[i]] = meaning;
+          }
+        }
+      }
+
+      if (!mounted || generation != _translationGeneration) return;
+      setState(() {
+        _wordMeanings = meanings;
+      });
+    } catch (error) {
+      debugPrint('Gagal menerjemahkan kosakata OCR: $error');
+    }
+  }
 
   Future<void> _translateOriginal() async {
     if (!_ready || _translating || _saving || _editing || _photoOpen) {
@@ -663,28 +541,17 @@ class _S05OcrReviewState extends State<S05OcrReview>
     }
 
     final text = _originalText.trim();
-
     if (text.isEmpty) {
       _showMessage('Belum ada teks untuk diterjemahkan.');
-
-      return;
-    }
-
-    final translator = widget.translator;
-
-    if (translator == null) {
-      _showMessage('Model penerjemahan belum terhubung.');
-
       return;
     }
 
     final generation = ++_translationGeneration;
+    final words = _scannedWords;
 
     setState(() {
       _translating = true;
-
       _translationError = null;
-
       _translatedText = '';
     });
 
@@ -695,7 +562,39 @@ class _S05OcrReviewState extends State<S05OcrReview>
         return;
       }
 
-      final result = (await translator(text, _sourceCode, _targetCode)).trim();
+      String result = '';
+      final meanings = <String, String>{};
+      final customTranslator = widget.translator;
+
+      if (customTranslator != null) {
+        result = (await customTranslator(text, _sourceCode, _targetCode)).trim();
+        for (final word in words) {
+          if (!mounted || generation != _translationGeneration) return;
+          final translatedWord = (await customTranslator(
+            word,
+            _sourceCode,
+            _targetCode,
+          )).trim();
+          if (translatedWord.isNotEmpty) {
+            meanings[word] = translatedWord;
+          }
+        }
+      } else {
+        final batch = await TranslationService.translateBatch(
+          [text, ...words],
+          sourceLang: _sourceCode,
+          targetLang: _targetCode,
+        );
+        if (batch.isNotEmpty) {
+          result = batch.first.trim();
+        }
+        for (int i = 0; i < words.length && (i + 1) < batch.length; i++) {
+          final meaning = batch[i + 1].trim();
+          if (meaning.isNotEmpty) {
+            meanings[words[i]] = meaning;
+          }
+        }
+      }
 
       if (!mounted || generation != _translationGeneration) {
         return;
@@ -707,12 +606,20 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
       setState(() {
         _translatedText = result;
-
+        _wordMeanings = meanings;
         _translating = false;
       });
 
       if (SettingsStore.notifier.value.autoPlayAudio && _canPlayAudio) {
         unawaited(_playAudio(text: result, isOriginal: false, automatic: true));
+      }
+    } on TranslationException catch (error) {
+      debugPrint('Gagal menerjemahkan hasil OCR: $error');
+
+      if (mounted && generation == _translationGeneration) {
+        setState(() {
+          _translationError = error.message;
+        });
       }
     } catch (error) {
       debugPrint('Gagal menerjemahkan hasil OCR: $error');
@@ -733,25 +640,18 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
   // ==================================================
   // SALIN TEKS ASLI
-  //
-  // Dapat digunakan meskipun model
-  // penerjemahan belum terhubung.
   // ==================================================
 
   Future<void> _copyOriginal() async {
     final text = _originalText.trim();
-
     if (text.isEmpty) return;
 
     try {
       await Clipboard.setData(ClipboardData(text: text));
-
       if (!mounted) return;
-
       _showMessage('Teks hasil OCR berhasil disalin.');
     } catch (error) {
       debugPrint('Gagal menyalin teks OCR: $error');
-
       _showMessage('Teks hasil OCR gagal disalin.');
     }
   }
@@ -762,29 +662,16 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
   List<String> get _scannedWords {
     final words = <String>[];
-
     final unique = <String>{};
-
     final matches = RegExp(r'[A-Za-zÀ-ÖØ-öø-ÿ]+').allMatches(_originalText);
 
     for (final match in matches) {
       final word = match.group(0)!.toLowerCase();
-
-      if (word.length < 3) {
-        continue;
-      }
-
-      if (!unique.add(word)) {
-        continue;
-      }
+      if (word.length < 3) continue;
+      if (!unique.add(word)) continue;
 
       words.add(word);
-
-      // Maksimal tiga kata seperti desain.
-
-      if (words.length == 3) {
-        break;
-      }
+      if (words.length == 3) break;
     }
 
     return words;
@@ -803,28 +690,19 @@ class _S05OcrReviewState extends State<S05OcrReview>
   }
 
   // ==================================================
-  // SIMPAN SATU KATA
+  // SIMPAN KATA & KALIMAT KE LIBRARY
   // ==================================================
 
   Future<void> _saveWord(String word) async {
-    if (_saving || !_ready || _editing) {
-      return;
-    }
+    if (_saving || !_ready || _editing) return;
 
     final meaning = _getMeaning(word);
-
     if (meaning.isEmpty) {
-      _showMessage(
-        'Arti kata belum tersedia. '
-        'Menunggu sistem penerjemahan.',
-      );
-
+      _showMessage('Arti kata belum tersedia.');
       return;
     }
 
-    if (_isSaved(word, meaning)) {
-      return;
-    }
+    if (_isSaved(word, meaning)) return;
 
     setState(() {
       _saving = true;
@@ -832,7 +710,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     try {
       final added = await _persistPair(word, meaning);
-
       if (!mounted) return;
 
       _showMessage(
@@ -842,7 +719,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       );
     } catch (error) {
       debugPrint('Gagal menyimpan kosakata OCR: $error');
-
       _showMessage('Gagal menyimpan kosakata.');
     } finally {
       if (mounted) {
@@ -853,24 +729,16 @@ class _S05OcrReviewState extends State<S05OcrReview>
     }
   }
 
-  // ==================================================
-  // SIMPAN SEMUA KATA
-  // ==================================================
-
   Future<void> _saveAllWords() async {
-    if (_saving || !_ready || _editing) {
-      return;
-    }
+    if (_saving || !_ready || _editing) return;
 
     final availableWords = _scannedWords.where((word) {
       final meaning = _getMeaning(word);
-
       return meaning.isNotEmpty && !_isSaved(word, meaning);
     }).toList();
 
     if (availableWords.isEmpty) {
       _showMessage('Belum ada kosakata baru untuk disimpan.');
-
       return;
     }
 
@@ -883,9 +751,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
     try {
       for (final word in availableWords) {
         if (!mounted) return;
-
         final meaning = _getMeaning(word);
-
         if (await _persistPair(word, meaning)) {
           count++;
         }
@@ -898,10 +764,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
       );
     } catch (error) {
       debugPrint('Gagal menyimpan semua kosakata: $error');
-
       _showMessage(
-        '$count kata berhasil disimpan. '
-        'Ada kata yang gagal disimpan.',
+        '$count kata berhasil disimpan. Ada kata yang gagal disimpan.',
       );
     } finally {
       if (mounted) {
@@ -912,26 +776,17 @@ class _S05OcrReviewState extends State<S05OcrReview>
     }
   }
 
-  // ==================================================
-  // SIMPAN HASIL TERJEMAHAN
-  // ==================================================
-
   Future<void> _saveSentence() async {
     if (_saving || !_ready || _sentenceSaved || _editing || _translating) {
       return;
     }
 
     if (!_hasTranslation || !_hasOriginalText) {
-      _showMessage(
-        'Terjemahan belum tersedia. '
-        'Menunggu model penerjemahan.',
-      );
-
+      _showMessage('Terjemahan belum tersedia.');
       return;
     }
 
     final source = _originalText;
-
     final target = _translatedText;
 
     setState(() {
@@ -940,7 +795,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     try {
       final added = await _persistPair(source, target);
-
       if (!mounted) return;
 
       _showMessage(
@@ -950,7 +804,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       );
     } catch (error) {
       debugPrint('Gagal menyimpan hasil OCR: $error');
-
       _showMessage('Gagal menyimpan hasil terjemahan.');
     } finally {
       if (mounted) {
@@ -962,37 +815,25 @@ class _S05OcrReviewState extends State<S05OcrReview>
   }
 
   // ==================================================
-  // SALIN HASIL TERJEMAHAN
+  // SALIN & BAGIKAN TERJEMAHAN
   // ==================================================
 
   Future<void> _copyTranslation() async {
     final text = _translatedText.trim();
-
-    if (text.isEmpty) {
-      return;
-    }
+    if (text.isEmpty) return;
 
     try {
       await Clipboard.setData(ClipboardData(text: text));
-
       if (!mounted) return;
-
       _showMessage('Terjemahan berhasil disalin.');
     } catch (error) {
       debugPrint('Gagal menyalin terjemahan OCR: $error');
-
       _showMessage('Terjemahan gagal disalin.');
     }
   }
 
-  // ==================================================
-  // BAGIKAN HASIL TERJEMAHAN
-  // ==================================================
-
   Future<void> _shareTranslation() async {
-    if (!_hasTranslation) {
-      return;
-    }
+    if (!_hasTranslation) return;
 
     final text =
         'Teks asli:\n'
@@ -1001,7 +842,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
         '$_translatedText';
 
     final renderObject = context.findRenderObject();
-
     Rect? shareOrigin;
 
     if (renderObject is RenderBox && renderObject.hasSize) {
@@ -1010,7 +850,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     try {
       await _stopAudio();
-
       if (!mounted) return;
 
       await SharePlus.instance.share(
@@ -1018,13 +857,12 @@ class _S05OcrReviewState extends State<S05OcrReview>
       );
     } catch (error) {
       debugPrint('Gagal membagikan terjemahan OCR: $error');
-
       _showMessage('Gagal membagikan terjemahan.');
     }
   }
 
   // ==================================================
-  // VALIDASI FOTO
+  // VALIDASI & PREVIEW FOTO
   // ==================================================
 
   bool _photoExists(String? path) {
@@ -1039,25 +877,12 @@ class _S05OcrReviewState extends State<S05OcrReview>
     }
   }
 
-  // ==================================================
-  // OPEN PHOTO PREVIEW
-  //
-  // Foto dibuka secara penuh.
-  // Mendukung zoom dan pan.
-  //
-  // Tidak mengubah foto asli.
-  // ==================================================
-
   Future<void> _openPhotoPreview() async {
-    if (_photoOpen || _editing || _saving) {
-      return;
-    }
+    if (_photoOpen || _editing || _saving) return;
 
     final path = widget.imagePath;
-
     if (path == null || !_photoExists(path)) {
       _showMessage('Foto asli tidak tersedia.');
-
       return;
     }
 
@@ -1067,7 +892,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
     try {
       await _stopAudio();
-
       if (!mounted) return;
 
       await Navigator.of(context).push(
@@ -1077,7 +901,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       );
     } catch (error) {
       debugPrint('Gagal membuka preview foto OCR: $error');
-
       _showMessage('Foto tidak dapat dibuka.');
     } finally {
       if (mounted) {
@@ -1088,10 +911,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     }
   }
 
-  // ==================================================
-  // TOMBOL IKON
-  // ==================================================
-
   Widget _circleButton({
     required IconData icon,
     required VoidCallback? onPressed,
@@ -1099,7 +918,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     bool white = false,
   }) {
     final enabled = onPressed != null;
-
     final iconColor = white ? Colors.white : colors.primary;
 
     return Material(
@@ -1120,7 +938,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
   }
 
   // ==================================================
-  // HEADER
+  // HEADER & PREVIEW
   // ==================================================
 
   Widget _buildHeader() {
@@ -1145,9 +963,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
             ),
           ),
         ),
-
         const SizedBox(width: 14),
-
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1160,9 +976,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                   fontWeight: FontWeight.w800,
                 ),
               ),
-
               const SizedBox(height: 4),
-
               Text(
                 source == null || source.isEmpty
                     ? 'Dari hasil scan'
@@ -1175,10 +989,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       ],
     );
   }
-
-  // ==================================================
-  // LABEL PADA FOTO
-  // ==================================================
 
   Widget _photoLabel({
     required String title,
@@ -1196,9 +1006,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, color: textColor, size: 14),
-
           const SizedBox(width: 6),
-
           Text(
             title,
             style: TextStyle(
@@ -1211,10 +1019,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       ),
     );
   }
-
-  // ==================================================
-  // FALLBACK PREVIEW OCR
-  // ==================================================
 
   Widget _buildTextPreview() {
     return Center(
@@ -1239,19 +1043,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // PREVIEW FOTO ASLI ATAU TEKS OCR
-  //
-  // Desain dan ukuran preview asli
-  // tetap dipertahankan.
-  //
-  // Ketuk foto untuk membuka preview
-  // dengan zoom dan pan.
-  // ==================================================
-
   Widget _buildPhotoPreview() {
     final path = widget.imagePath;
-
     final hasPhoto = _photoExists(path);
 
     return GestureDetector(
@@ -1278,7 +1071,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
               )
             else
               _buildTextPreview(),
-
             Positioned(
               top: 14,
               left: 14,
@@ -1289,7 +1081,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
                 icon: Icons.circle,
               ),
             ),
-
             if (_hasOriginalText)
               Positioned(
                 top: 14,
@@ -1301,10 +1092,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
                   icon: Icons.check_rounded,
                 ),
               ),
-
-            // ======================================
-            // TOMBOL ZOOM FOTO
-            // ======================================
             if (hasPhoto)
               Positioned(
                 right: 14,
@@ -1329,15 +1116,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // PILIHAN BAHASA
-  //
-  // English -> Indonesia.
-  //
-  // Desain language bar tetap dipertahankan.
-  // Ikon tukar diubah menjadi arah panah.
-  // ==================================================
-
   Widget _buildLanguageBar() {
     return Container(
       height: 59,
@@ -1360,7 +1138,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
               ),
             ),
           ),
-
           Tooltip(
             message: 'Arah bahasa tetap English ke Indonesia',
             child: Container(
@@ -1377,7 +1154,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
               ),
             ),
           ),
-
           Expanded(
             child: Center(
               child: Text(
@@ -1394,17 +1170,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       ),
     );
   }
-
-  // ==================================================
-  // KARTU TEKS ASLI + AUDIO
-  //
-  // Penambahan:
-  // - Edit teks OCR.
-  // - Salin teks asli.
-  // - Status teks telah dikoreksi.
-  //
-  // Desain kartu asli tetap dipertahankan.
-  // ==================================================
 
   Widget _buildOriginalCard() {
     return Container(
@@ -1430,10 +1195,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
                   ),
                 ),
               ),
-
-              // ==================================
-              // STATUS TEKS DIKOREKSI
-              // ==================================
               if (_textEdited)
                 Container(
                   margin: const EdgeInsets.only(right: 6),
@@ -1454,10 +1215,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
                     ),
                   ),
                 ),
-
-              // ==================================
-              // TOMBOL EDIT
-              // ==================================
               IconButton(
                 tooltip: 'Edit teks OCR',
                 onPressed: !_ready || _saving || _editing
@@ -1474,12 +1231,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
               ),
             ],
           ),
-
           const SizedBox(height: 13),
-
-          // ======================================
-          // TEKS OCR
-          // ======================================
           SelectableText(
             _originalText.isEmpty
                 ? 'Tidak ada teks yang terbaca.'
@@ -1491,15 +1243,9 @@ class _S05OcrReviewState extends State<S05OcrReview>
               height: 1.5,
             ),
           ),
-
           const SizedBox(height: 16),
-
           Row(
             children: [
-              // ==================================
-              // AUDIO TEKS ASLI
-              // ==================================
-
               _circleButton(
                 icon: _speaking && _speakingOriginal
                     ? Icons.stop_rounded
@@ -1511,18 +1257,12 @@ class _S05OcrReviewState extends State<S05OcrReview>
                     ? null
                     : _toggleOriginalAudio,
               ),
-
               const SizedBox(width: 10),
-
-              // ==================================
-              // SALIN TEKS ASLI
-              // ==================================
               _circleButton(
                 icon: Icons.copy_rounded,
                 tooltip: 'Salin teks asli',
                 onPressed: _hasOriginalText ? _copyOriginal : null,
               ),
-
               const Spacer(),
             ],
           ),
@@ -1531,10 +1271,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // TRANSLATION LOADING
-  // ==================================================
-
   Widget _buildTranslationLoading() {
     return const Padding(
       padding: EdgeInsets.symmetric(vertical: 12),
@@ -1542,9 +1278,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-
           SizedBox(height: 15),
-
           Text(
             'Menerjemahkan...',
             style: TextStyle(
@@ -1553,9 +1287,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
               fontWeight: FontWeight.w800,
             ),
           ),
-
           SizedBox(height: 7),
-
           Text(
             'Sedang memproses teks hasil OCR.',
             style: TextStyle(
@@ -1569,40 +1301,20 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // TRANSLATION EMPTY / ERROR STATE
-  // ==================================================
-
   Widget _buildTranslationUnavailable() {
     final error = _translationError;
-
-    final hasTranslator = widget.translator != null;
 
     final title = error != null
         ? 'Terjemahan gagal'
         : !_hasOriginalText
         ? 'Belum ada teks'
-        : hasTranslator
-        ? 'Siap diterjemahkan'
-        : 'Terjemahan belum tersedia';
+        : 'Siap diterjemahkan';
 
     final description =
         error ??
         (!_hasOriginalText
-            ? 'Edit teks hasil OCR atau lakukan '
-                  'scan kembali.'
-            : hasTranslator
-            ? 'Tekan Terjemahkan untuk '
-                  'memproses teks hasil OCR.'
-            : _textEdited
-            ? 'Teks OCR telah diperbarui. '
-                  'Hasil terjemahan baru akan '
-                  'tersedia setelah model '
-                  'penerjemahan terhubung.'
-            : 'Teks sudah berhasil dibaca. '
-                  'Hasil terjemahan akan muncul '
-                  'setelah model penerjemahan '
-                  'terhubung.');
+            ? 'Edit teks hasil OCR atau lakukan scan kembali.'
+            : 'Tekan Terjemahkan untuk memproses teks hasil OCR.');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1610,15 +1322,11 @@ class _S05OcrReviewState extends State<S05OcrReview>
         Icon(
           error != null
               ? Icons.error_outline_rounded
-              : hasTranslator
-              ? Icons.translate_rounded
-              : Icons.hourglass_top_rounded,
+              : Icons.translate_rounded,
           color: Colors.white,
           size: 29,
         ),
-
         const SizedBox(height: 12),
-
         Text(
           title,
           style: const TextStyle(
@@ -1627,9 +1335,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
             fontWeight: FontWeight.w800,
           ),
         ),
-
         const SizedBox(height: 9),
-
         Text(
           description,
           style: const TextStyle(
@@ -1638,12 +1344,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
             height: 1.5,
           ),
         ),
-
-        // Tombol terjemahkan hanya tersedia
-        // jika callback model asli diberikan.
-        if (hasTranslator && _hasOriginalText) ...[
+        if (_hasOriginalText) ...[
           const SizedBox(height: 15),
-
           FilledButton.icon(
             onPressed: !_ready || _saving || _editing || _translating
                 ? null
@@ -1662,15 +1364,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       ],
     );
   }
-
-  // ==================================================
-  // KARTU HASIL TERJEMAHAN + AUDIO
-  //
-  // Gradient asli tetap dipertahankan.
-  //
-  // Tombol hanya aktif jika hasil
-  // terjemahan tersedia.
-  // ==================================================
 
   Widget _buildTranslationCard() {
     return Container(
@@ -1702,12 +1395,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
               fontWeight: FontWeight.w800,
             ),
           ),
-
           const SizedBox(height: 16),
-
-          // ======================================
-          // HASIL TERJEMAHAN
-          // ======================================
           if (_translating)
             _buildTranslationLoading()
           else if (_hasTranslation)
@@ -1722,15 +1410,9 @@ class _S05OcrReviewState extends State<S05OcrReview>
             )
           else
             _buildTranslationUnavailable(),
-
           const SizedBox(height: 22),
-
           Row(
             children: [
-              // ==================================
-              // AUDIO TERJEMAHAN
-              // ==================================
-
               _circleButton(
                 icon: _speaking && !_speakingOriginal
                     ? Icons.stop_rounded
@@ -1743,12 +1425,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                     ? null
                     : _toggleTranslationAudio,
               ),
-
               const SizedBox(width: 10),
-
-              // ==================================
-              // SALIN TERJEMAHAN
-              // ==================================
               _circleButton(
                 icon: Icons.copy_rounded,
                 tooltip: 'Salin terjemahan',
@@ -1757,12 +1434,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                     ? null
                     : _copyTranslation,
               ),
-
               const SizedBox(width: 10),
-
-              // ==================================
-              // BAGIKAN TERJEMAHAN
-              // ==================================
               _circleButton(
                 icon: Icons.ios_share_rounded,
                 tooltip: 'Bagikan terjemahan',
@@ -1778,19 +1450,9 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // KARTU KOSAKATA
-  //
-  // Kosakata berasal dari hasil OCR asli.
-  //
-  // Tidak membuat arti kata dummy.
-  // ==================================================
-
   Widget _buildWordCard(String word) {
     final meaning = _getMeaning(word);
-
     final saved = _isSaved(word, meaning);
-
     final enabled =
         !_saving && _ready && !_editing && meaning.isNotEmpty && !saved;
 
@@ -1833,9 +1495,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
               ),
             ),
           ),
-
           const SizedBox(height: 10),
-
           Text(
             word,
             maxLines: 1,
@@ -1846,11 +1506,11 @@ class _S05OcrReviewState extends State<S05OcrReview>
               fontWeight: FontWeight.w800,
             ),
           ),
-
           const SizedBox(height: 7),
-
           Text(
-            meaning.isEmpty ? 'Arti belum tersedia' : meaning,
+            meaning.isEmpty
+                ? (_translating ? 'Menerjemahkan...' : 'Arti belum tersedia')
+                : meaning,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: colors.muted, fontSize: 12, height: 1.4),
@@ -1860,13 +1520,8 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // KATA YANG BISA DIPELAJARI
-  // ==================================================
-
   Widget _buildLearnableWords() {
     final words = _scannedWords;
-
     final canSaveAll = !_saving && _ready && !_editing && _hasUnsavedWords;
 
     return Column(
@@ -1884,7 +1539,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
                 ),
               ),
             ),
-
             TextButton(
               onPressed: canSaveAll ? _saveAllWords : null,
               child: Text(
@@ -1899,9 +1553,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
             ),
           ],
         ),
-
         const SizedBox(height: 10),
-
         if (words.isEmpty)
           Padding(
             padding: const EdgeInsets.all(12),
@@ -1918,10 +1570,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
       ],
     );
   }
-
-  // ==================================================
-  // TOMBOL SCAN LAGI DAN SIMPAN
-  // ==================================================
 
   Widget _buildBottomActions() {
     final canSaveSentence =
@@ -1952,9 +1600,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
             ),
           ),
         ),
-
         const SizedBox(width: 10),
-
         Expanded(
           flex: 7,
           child: ElevatedButton.icon(
@@ -1990,12 +1636,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // NAVIGASI BAWAH
-  //
-  // Desain asli tetap dipertahankan.
-  // ==================================================
-
   Widget _buildBottomNavigation() {
     const icons = [
       Icons.translate_rounded,
@@ -2020,11 +1660,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                   ? null
                   : () async {
                       await _stopAudio();
-
-                      if (!mounted) {
-                        return;
-                      }
-
+                      if (!mounted) return;
                       openTab(context, index);
                     },
               child: Column(
@@ -2043,9 +1679,7 @@ class _S05OcrReviewState extends State<S05OcrReview>
                       size: 22,
                     ),
                   ),
-
                   const SizedBox(height: 5),
-
                   FittedBox(
                     child: Text(
                       labels[index],
@@ -2065,10 +1699,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // TAMPILAN UTAMA
-  // ==================================================
-
   @override
   Widget build(BuildContext context) {
     final embedded = MainTabShell.isEmbedded(context);
@@ -2086,34 +1716,21 @@ class _S05OcrReviewState extends State<S05OcrReview>
                   padding: const EdgeInsets.fromLTRB(20, 18, 20, 25),
                   children: [
                     _buildHeader(),
-
                     const SizedBox(height: 22),
-
                     _buildPhotoPreview(),
-
                     const SizedBox(height: 17),
-
                     _buildLanguageBar(),
-
                     const SizedBox(height: 17),
-
                     _buildOriginalCard(),
-
                     const SizedBox(height: 17),
-
                     _buildTranslationCard(),
-
                     const SizedBox(height: 23),
-
                     _buildLearnableWords(),
-
                     const SizedBox(height: 23),
-
                     _buildBottomActions(),
                   ],
                 ),
               ),
-
               if (!embedded) _buildBottomNavigation(),
             ],
           ),
@@ -2122,20 +1739,13 @@ class _S05OcrReviewState extends State<S05OcrReview>
     );
   }
 
-  // ==================================================
-  // DISPOSE
-  // ==================================================
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-
     LearningStore.changes.removeListener(_onWordsChanged);
 
     _audioGeneration++;
-
     _loadGeneration++;
-
     _translationGeneration++;
 
     unawaited(_tts.stop().then<void>((_) {}, onError: (Object _) {}));
@@ -2146,14 +1756,6 @@ class _S05OcrReviewState extends State<S05OcrReview>
 
 // ====================================================
 // OCR EDIT DIALOG
-//
-// Dialog untuk mengoreksi teks hasil OCR.
-//
-// Controller dikelola oleh dialog sendiri.
-// Controller dihapus saat dialog dihancurkan.
-//
-// Tidak menyimpan perubahan jika pengguna
-// menekan tombol Batal.
 // ====================================================
 
 class _OcrEditDialog extends StatefulWidget {
@@ -2166,35 +1768,20 @@ class _OcrEditDialog extends StatefulWidget {
 }
 
 class _OcrEditDialogState extends State<_OcrEditDialog> {
-  // ==================================================
-  // CONTROLLER
-  // ==================================================
-
   late final TextEditingController _controller;
-
   String? _error;
-
-  // ==================================================
-  // LIFECYCLE
-  // ==================================================
 
   @override
   void initState() {
     super.initState();
-
     _controller = TextEditingController(text: widget.initialText);
   }
 
   @override
   void dispose() {
     _controller.dispose();
-
     super.dispose();
   }
-
-  // ==================================================
-  // SIMPAN PERUBAHAN TEKS
-  // ==================================================
 
   void _submit() {
     final text = _controller.text.trim();
@@ -2203,28 +1790,18 @@ class _OcrEditDialogState extends State<_OcrEditDialog> {
       setState(() {
         _error = 'Teks tidak boleh kosong.';
       });
-
       return;
     }
 
     Navigator.of(context).pop(text);
   }
 
-  // ==================================================
-  // RESTORE OCR TEXT
-  // ==================================================
-
   void _restoreText() {
     _controller.text = widget.initialText;
-
     setState(() {
       _error = null;
     });
   }
-
-  // ==================================================
-  // DIALOG UI
-  // ==================================================
 
   @override
   Widget build(BuildContext context) {
@@ -2254,9 +1831,7 @@ class _OcrEditDialogState extends State<_OcrEditDialog> {
               'yang salah terbaca dari hasil scan.',
               style: TextStyle(color: colors.muted, fontSize: 13, height: 1.5),
             ),
-
             const SizedBox(height: 18),
-
             TextField(
               controller: _controller,
               minLines: 5,
@@ -2279,18 +1854,14 @@ class _OcrEditDialogState extends State<_OcrEditDialog> {
                 }
               },
             ),
-
             const SizedBox(height: 10),
-
             TextButton.icon(
               onPressed: _restoreText,
               icon: const Icon(Icons.restart_alt_rounded, size: 18),
               label: const Text('Reset perubahan'),
               style: TextButton.styleFrom(foregroundColor: colors.primary),
             ),
-
             const SizedBox(height: 7),
-
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
@@ -2306,9 +1877,7 @@ class _OcrEditDialogState extends State<_OcrEditDialog> {
                     color: colors.info,
                     size: 19,
                   ),
-
                   const SizedBox(width: 9),
-
                   Expanded(
                     child: Text(
                       'Jika teks diubah, hasil '
@@ -2335,7 +1904,6 @@ class _OcrEditDialogState extends State<_OcrEditDialog> {
           },
           child: Text('Batal', style: TextStyle(color: colors.muted)),
         ),
-
         ElevatedButton(
           onPressed: _submit,
           style: ElevatedButton.styleFrom(
@@ -2354,18 +1922,6 @@ class _OcrEditDialogState extends State<_OcrEditDialog> {
 
 // ====================================================
 // OCR PHOTO PREVIEW
-//
-// Menampilkan foto asli secara penuh.
-//
-// Fitur:
-// - Pinch to zoom.
-// - Pan atau geser foto.
-// - Tombol zoom in.
-// - Tombol zoom out.
-// - Reset zoom.
-//
-// Tidak membutuhkan dependency tambahan.
-// Menggunakan InteractiveViewer bawaan Flutter.
 // ====================================================
 
 class _OcrPhotoPreview extends StatefulWidget {
@@ -2378,97 +1934,53 @@ class _OcrPhotoPreview extends StatefulWidget {
 }
 
 class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
-  // ==================================================
-  // CONTROLLER
-  // ==================================================
-
   final TransformationController _transformationController =
       TransformationController();
 
-  // ==================================================
-  // STATE
-  // ==================================================
-
   static const double _minZoom = 1.0;
-
   static const double _maxZoom = 5.0;
-
   double _zoom = 1.0;
-
-  // ==================================================
-  // LIFECYCLE
-  // ==================================================
 
   @override
   void initState() {
     super.initState();
-
     _transformationController.addListener(_onZoomChanged);
   }
 
   @override
   void dispose() {
     _transformationController.removeListener(_onZoomChanged);
-
     _transformationController.dispose();
-
     super.dispose();
   }
-
-  // ==================================================
-  // ZOOM LISTENER
-  // ==================================================
 
   void _onZoomChanged() {
     if (!mounted) return;
 
     final scale = _transformationController.value.getMaxScaleOnAxis();
-
-    if ((_zoom - scale).abs() < 0.001) {
-      return;
-    }
+    if ((_zoom - scale).abs() < 0.001) return;
 
     setState(() {
       _zoom = scale;
     });
   }
 
-  // ==================================================
-  // CHANGE ZOOM
-  // ==================================================
-
   void _changeZoom(double amount) {
     final scale = (_zoom + amount).clamp(_minZoom, _maxZoom).toDouble();
-
     if (scale <= _minZoom) {
       _resetZoom();
-
       return;
     }
 
     final factor = scale / _zoom;
-
     final matrix = _transformationController.value.clone();
-
-    // Mempertahankan transformasi pan yang
-    // sedang digunakan ketika zoom berubah.
-
     matrix.multiply(Matrix4.diagonal3Values(factor, factor, 1.0));
-
     _transformationController.value = matrix;
   }
-
-  // ==================================================
-  // RESET ZOOM
-  // ==================================================
 
   void _resetZoom() {
     _transformationController.value = Matrix4.identity();
   }
-
-  // ==================================================
-  // PHOTO ERROR
-  // ==================================================
 
   Widget _buildPhotoError() {
     final colors = context.appColors;
@@ -2480,9 +1992,7 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.broken_image_outlined, color: colors.muted, size: 55),
-
             const SizedBox(height: 16),
-
             Text(
               'Foto tidak dapat dibuka',
               textAlign: TextAlign.center,
@@ -2492,9 +2002,7 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
                 fontWeight: FontWeight.w800,
               ),
             ),
-
             const SizedBox(height: 8),
-
             Text(
               'Foto mungkin sudah tidak tersedia '
               'pada penyimpanan perangkat.',
@@ -2506,10 +2014,6 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
       ),
     );
   }
-
-  // ==================================================
-  // ZOOM CONTROL
-  // ==================================================
 
   Widget _buildZoomControls() {
     final colors = context.appColors;
@@ -2536,7 +2040,6 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
             onPressed: _zoom > _minZoom ? () => _changeZoom(-0.25) : null,
             icon: const Icon(Icons.remove_rounded),
           ),
-
           GestureDetector(
             onTap: _resetZoom,
             child: Padding(
@@ -2551,15 +2054,12 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
               ),
             ),
           ),
-
           IconButton(
             tooltip: 'Perbesar foto',
             onPressed: _zoom < _maxZoom ? () => _changeZoom(0.25) : null,
             icon: const Icon(Icons.add_rounded),
           ),
-
           Container(width: 1, height: 24, color: colors.border),
-
           IconButton(
             tooltip: 'Reset zoom',
             onPressed: _resetZoom,
@@ -2569,10 +2069,6 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
       ),
     );
   }
-
-  // ==================================================
-  // PHOTO PREVIEW UI
-  // ==================================================
 
   @override
   Widget build(BuildContext context) {
@@ -2622,7 +2118,6 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
                 ),
               ),
             ),
-
             Positioned(
               bottom: 20,
               left: 12,
@@ -2631,9 +2126,7 @@ class _OcrPhotoPreviewState extends State<_OcrPhotoPreview> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _buildZoomControls(),
-
                   const SizedBox(height: 10),
-
                   Text(
                     'Cubit untuk memperbesar, '
                     'geser untuk melihat foto.',

@@ -2434,11 +2434,11 @@ class _S13VocabularyState extends State<S13Vocabulary>
                     unawaited(() async {
                       try {
                         await _stopSpeaking();
-                        if (mounted && _pageActive) openTab(context, index);
+                        if (context.mounted && _pageActive) openTab(context, index);
                       } catch (error) {
                         debugPrint('Gagal membuka tab: $error');
                       } finally {
-                        if (mounted)
+                        if (context.mounted)
                           setState(() {
                             _navigationBusy = false;
                           });

@@ -7,20 +7,22 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
 
 import '../nav.dart';
-import '../theme/theme_extensions.dart';
+import '../services/ocr_pdf_service.dart';
 import '../services/settings_store.dart';
+import '../services/translation_service.dart';
+import '../theme/theme_extensions.dart';
 import 's04b_camera_capture.dart';
 import 's05_ocr_review.dart';
 import 's06_import_document.dart';
 
 // ==========================================
-// LASTSEEN - SMART SCAN REAL-TIME
-// MINI ZOOM GLASS + FLASH + OCR CROP
+// LASTSEEN - SMART SCAN REAL-TIME AR
+// LIVE AR OVERLAY + MINI ZOOM + FLASH + OCR
+// (YOLOv8n + TrOCR-small + MarianMT via Flask)
 // ==========================================
 
 class S04SmartScan extends StatefulWidget {
@@ -38,7 +40,6 @@ class _S04SmartScanState extends State<S04SmartScan>
 
   AppThemeColors get colors => context.appColors;
 
-  // Warna overlay kamera tetap kontras pada kedua tema.
   static const Color navy = Color(0xFF15192D);
   static const Color glassColor = Color(0xFF454B61);
 
@@ -62,6 +63,24 @@ class _S04SmartScanState extends State<S04SmartScan>
   String? _error;
 
   final ImagePicker _imagePicker = ImagePicker();
+
+  // ========================================
+  // REAL-TIME AR OVERLAY STATE
+  // ========================================
+
+  bool _arEnabled = true;
+  bool _arStreaming = false;
+  bool _arProcessing = false;
+  int _arGeneration = 0;
+  int _arEmptyStreak = 0;
+  DateTime _lastArSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  List<OcrBlock> _arBlocks = const [];
+  int _arImageWidth = 0;
+  int _arImageHeight = 0;
+  String _arFullText = '';
+
+  static const Duration _arInterval = Duration(milliseconds: 700);
 
   // ========================================
   // FLASH / TORCH
@@ -149,7 +168,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    final visible = TickerMode.of(context);
+    final visible = TickerMode.valuesOf(context).enabled;
 
     if (_tabVisible != visible) {
       _tabVisible = visible;
@@ -167,9 +186,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   }
 
   @override
-  void didChangeAppLifecycleState(
-    AppLifecycleState state,
-  ) {
+  void didChangeAppLifecycleState(AppLifecycleState state) {
     _appVisible = state == AppLifecycleState.resumed;
 
     _syncCamera();
@@ -219,9 +236,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   // MEMBUKA KAMERA REAL-TIME
   // ========================================
 
-  Future<void> _initializeCamera(
-    int version,
-  ) async {
+  Future<void> _initializeCamera(int version) async {
     CameraController? candidate;
 
     try {
@@ -244,6 +259,9 @@ class _S04SmartScanState extends State<S04SmartScan>
         rearCamera,
         ResolutionPreset.high,
         enableAudio: false,
+        imageFormatGroup: Platform.isAndroid
+            ? ImageFormatGroup.yuv420
+            : ImageFormatGroup.bgra8888,
       );
 
       await candidate.initialize();
@@ -253,22 +271,15 @@ class _S04SmartScanState extends State<S04SmartScan>
         return;
       }
 
-      // Pastikan flash mati ketika kamera dibuka.
       try {
-        await candidate.setFlashMode(
-          FlashMode.off,
-        );
-      } catch (_) {
-        // Kamera tetap dapat digunakan jika
-        // perangkat tidak mendukung flash.
-      }
+        await candidate.setFlashMode(FlashMode.off);
+      } catch (_) {}
 
       if (!_isCurrent(version)) {
         await candidate.dispose();
         return;
       }
 
-      // Preview tampil setelah kamera siap.
       setState(() {
         _camera = candidate;
         _error = null;
@@ -284,9 +295,16 @@ class _S04SmartScanState extends State<S04SmartScan>
         _changingFlash = false;
       });
 
-      // Membaca kemampuan zoom tanpa
-      // menahan tampilan preview.
       unawaited(_readZoomLimits());
+
+      // Mulai live AR overlay otomatis saat preview siap
+      if (_arEnabled && !_busy && !_suspended) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && identical(_camera, candidate)) {
+            unawaited(_startArStream());
+          }
+        });
+      }
     } on CameraException catch (e) {
       if (candidate != null && !identical(candidate, _camera)) {
         try {
@@ -308,10 +326,242 @@ class _S04SmartScanState extends State<S04SmartScan>
 
       if (_isCurrent(version)) {
         setState(() {
-          _error = 'Kamera tidak dapat dibuka. '
-              'Periksa izin kamera.';
+          _error = 'Kamera tidak dapat dibuka. Periksa izin kamera.';
         });
       }
+    }
+  }
+
+  // ========================================
+  // REAL-TIME AR STREAM CONTROL
+  // ========================================
+
+  void _toggleArLive() {
+    if (_busy || _suspended) return;
+
+    final next = !_arEnabled;
+    setState(() {
+      _arEnabled = next;
+      if (!next) {
+        _arBlocks = const [];
+        _arFullText = '';
+        _arEmptyStreak = 0;
+      }
+    });
+
+    if (next) {
+      unawaited(_startArStream());
+    } else if (_camera != null) {
+      unawaited(_stopArStream(_camera!));
+    }
+  }
+
+  Future<void> _startArStream() async {
+    final controller = _camera;
+    if (controller == null ||
+        !_cameraReady ||
+        !_arEnabled ||
+        _arStreaming ||
+        _busy ||
+        _suspended ||
+        _disposing) {
+      return;
+    }
+
+    final generation = ++_arGeneration;
+
+    try {
+      if (controller.value.isStreamingImages) {
+        _arStreaming = true;
+        return;
+      }
+
+      await controller.startImageStream((CameraImage image) {
+        _onCameraFrame(image, controller, generation);
+      });
+
+      if (mounted &&
+          identical(_camera, controller) &&
+          generation == _arGeneration) {
+        setState(() {
+          _arStreaming = true;
+        });
+      }
+    } catch (e) {
+      debugPrint('Gagal memulai stream AR: $e');
+    }
+  }
+
+  Future<void> _stopArStream(CameraController controller) async {
+    _arGeneration++;
+    _arProcessing = false;
+
+    if (mounted && !_disposing && _arStreaming) {
+      setState(() {
+        _arStreaming = false;
+      });
+    } else {
+      _arStreaming = false;
+    }
+
+    try {
+      if (controller.value.isInitialized &&
+          controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (e) {
+      debugPrint('Gagal menghentikan stream AR: $e');
+    }
+  }
+
+  void _onCameraFrame(
+    CameraImage image,
+    CameraController controller,
+    int generation,
+  ) {
+    if (!_arEnabled ||
+        _arProcessing ||
+        _busy ||
+        _suspended ||
+        _disposing ||
+        !mounted ||
+        generation != _arGeneration ||
+        !identical(_camera, controller)) {
+      return;
+    }
+
+    final now = DateTime.now();
+    if (now.difference(_lastArSentAt) < _arInterval) {
+      return;
+    }
+
+    final previewObject = _previewKey.currentContext?.findRenderObject();
+    final previewSize = controller.value.previewSize;
+    final frame = _getScanFrame();
+
+    if (previewObject is! RenderBox ||
+        !previewObject.hasSize ||
+        previewSize == null ||
+        frame == null) {
+      return;
+    }
+
+    final viewport = previewObject.size;
+    final preview = Size(previewSize.height, previewSize.width);
+    if (viewport.isEmpty || preview.isEmpty) return;
+
+    final scale = math.max(
+      viewport.width / preview.width,
+      viewport.height / preview.height,
+    );
+    final renderedWidth = preview.width * scale;
+    final renderedHeight = preview.height * scale;
+    final offsetX = (renderedWidth - viewport.width) / 2;
+    final offsetY = (renderedHeight - viewport.height) / 2;
+
+    final normLeft =
+        ((frame.left + offsetX) / renderedWidth).clamp(0.0, 1.0).toDouble();
+    final normRight =
+        ((frame.right + offsetX) / renderedWidth).clamp(0.0, 1.0).toDouble();
+    final normTop =
+        ((frame.top + offsetY) / renderedHeight).clamp(0.0, 1.0).toDouble();
+    final normBottom =
+        ((frame.bottom + offsetY) / renderedHeight).clamp(0.0, 1.0).toDouble();
+
+    if (normRight <= normLeft || normBottom <= normTop) return;
+
+    final planes = image.planes;
+    if (planes.isEmpty) return;
+
+    final isBgra = image.format.group == ImageFormatGroup.bgra8888;
+    if (!isBgra && planes.length < 3) return;
+
+    _arProcessing = true;
+    _lastArSentAt = now;
+
+    final payload = _ArFramePayload(
+      width: image.width,
+      height: image.height,
+      isBgra: isBgra,
+      sensorOrientation: controller.description.sensorOrientation,
+      mirrored:
+          controller.description.lensDirection == CameraLensDirection.front,
+      normLeft: normLeft,
+      normTop: normTop,
+      normRight: normRight,
+      normBottom: normBottom,
+      yBytes: Uint8List.fromList(planes[0].bytes),
+      yRowStride: planes[0].bytesPerRow,
+      uBytes: isBgra ? Uint8List(0) : Uint8List.fromList(planes[1].bytes),
+      vBytes: isBgra ? Uint8List(0) : Uint8List.fromList(planes[2].bytes),
+      uRowStride: isBgra ? 0 : planes[1].bytesPerRow,
+      uPixelStride: isBgra ? 4 : (planes[1].bytesPerPixel ?? 1),
+      vRowStride: isBgra ? 0 : planes[2].bytesPerRow,
+      vPixelStride: isBgra ? 4 : (planes[2].bytesPerPixel ?? 1),
+    );
+
+    unawaited(_processArFrame(payload, generation));
+  }
+
+  Future<void> _processArFrame(_ArFramePayload payload, int generation) async {
+    try {
+      final jpegBytes = await compute(_encodeArFrameCrop, payload);
+      if (!mounted ||
+          _disposing ||
+          !_arEnabled ||
+          _busy ||
+          _suspended ||
+          generation != _arGeneration ||
+          jpegBytes == null ||
+          jpegBytes.isEmpty) {
+        return;
+      }
+
+      final result = await OcrPdfService.scanImageBytes(
+        jpegBytes,
+        filename: 'ar_frame.jpg',
+        sourceLang: 'en',
+        targetLang: 'id',
+        translate: true,
+        mode: 'realtime',
+      );
+
+      if (!mounted ||
+          _disposing ||
+          !_arEnabled ||
+          _busy ||
+          _suspended ||
+          generation != _arGeneration) {
+        return;
+      }
+
+      final validBlocks = result.blocks
+          .where((b) => b.translation.trim().isNotEmpty)
+          .toList(growable: false);
+
+      if (validBlocks.isNotEmpty) {
+        _arEmptyStreak = 0;
+        setState(() {
+          _arBlocks = validBlocks;
+          _arImageWidth = result.imageWidth;
+          _arImageHeight = result.imageHeight;
+          _arFullText = result.fullText;
+        });
+      } else {
+        // Anti-flicker: bersihkan overlay jika 2 frame berturut-turut kosong
+        _arEmptyStreak++;
+        if (_arEmptyStreak >= 2 && _arBlocks.isNotEmpty) {
+          setState(() {
+            _arBlocks = const [];
+            _arFullText = '';
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('AR frame dilewati: $e');
+    } finally {
+      _arProcessing = false;
+      _lastArSentAt = DateTime.now();
     }
   }
 
@@ -348,9 +598,7 @@ class _S04SmartScanState extends State<S04SmartScan>
       final maxZoom = values[1];
 
       if (!minZoom.isFinite || !maxZoom.isFinite || maxZoom < minZoom) {
-        throw StateError(
-          'Batas zoom tidak valid.',
-        );
+        throw StateError('Batas zoom tidak valid.');
       }
 
       final initialZoom = _zoom.clamp(minZoom, maxZoom).toDouble();
@@ -367,8 +615,6 @@ class _S04SmartScanState extends State<S04SmartScan>
         }
       });
 
-      // Jika slider sedang terbuka,
-      // mulai timer setelah zoom siap.
       if (_zoomPanelOpen && _zoomAvailable) {
         _scheduleZoomHide();
       }
@@ -385,7 +631,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   }
 
   // ========================================
-  // MENGHENTIKAN KAMERA
+  // MENGHENTIKAN & MELEPAS KAMERA
   // ========================================
 
   Future<void> _stopCamera() async {
@@ -415,18 +661,16 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
   }
 
-  // ========================================
-  // MELEPAS KAMERA DENGAN AMAN
-  // ========================================
-
   Future<void> _releaseCamera() async {
     _zoomHideTimer?.cancel();
 
     _zoomPanelOpen = false;
     _zoomDragging = false;
+    _arGeneration++;
+    _arProcessing = false;
+    _arStreaming = false;
+    _arBlocks = const [];
 
-    // Jika kamera masih dibuka,
-    // selesaikan proses tersebut dahulu.
     final starting = _starting;
 
     if (starting != null) {
@@ -446,10 +690,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     _changingFlash = false;
 
     if (controller != null && mounted && !_disposing) {
-      // Hilangkan CameraPreview
-      // sebelum CameraController di-dispose.
       setState(() {});
-
       await WidgetsBinding.instance.endOfFrame;
     }
 
@@ -458,23 +699,16 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
   }
 
-  // ========================================
-  // DISPOSE CONTROLLER DENGAN AMAN
-  // ========================================
+  Future<void> _disposeCameraSafely(CameraController controller) async {
+    await _stopArStream(controller);
 
-  Future<void> _disposeCameraSafely(
-    CameraController controller,
-  ) async {
-    // Tunggu zoom yang sedang berjalan.
     final operations = _zoomOperations.toList();
-
     if (operations.isNotEmpty) {
       try {
         await Future.wait(operations);
       } catch (_) {}
     }
 
-    // Pastikan flash mati sebelum kamera dilepas.
     await _turnOffFlash(controller);
 
     try {
@@ -502,8 +736,6 @@ class _S04SmartScanState extends State<S04SmartScan>
     Future<void>? operation;
 
     try {
-      // Torch membuat lampu menyala terus
-      // selama pengguna mengarahkan kamera.
       operation = controller.setFlashMode(
         nextFlash ? FlashMode.torch : FlashMode.off,
       );
@@ -521,9 +753,7 @@ class _S04SmartScanState extends State<S04SmartScan>
       });
     } catch (_) {
       if (mounted && !_disposing && identical(_camera, controller)) {
-        _showMessage(
-          'Flash tidak tersedia pada kamera ini.',
-        );
+        _showMessage('Flash tidak tersedia pada kamera ini.');
       }
     } finally {
       if (identical(_flashOperation, operation)) {
@@ -538,13 +768,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
   }
 
-  // ========================================
-  // MEMATIKAN FLASH DENGAN AMAN
-  // ========================================
-
-  Future<void> _turnOffFlash(
-    CameraController controller,
-  ) async {
+  Future<void> _turnOffFlash(CameraController controller) async {
     final operation = _flashOperation;
 
     if (operation != null) {
@@ -555,30 +779,20 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     try {
       if (controller.value.isInitialized) {
-        await controller.setFlashMode(
-          FlashMode.off,
-        );
+        await controller.setFlashMode(FlashMode.off);
       }
-    } catch (_) {
-      // Abaikan jika kamera tidak mendukung
-      // flash atau sudah tidak tersedia.
-    }
+    } catch (_) {}
   }
 
   // ========================================
-  // MEMBUKA / MENUTUP MINI ZOOM GLASS
+  // MINI ZOOM GLASS
   // ========================================
 
   void _toggleZoomPanel() {
-    if (_busy || _suspended) {
-      return;
-    }
+    if (_busy || _suspended) return;
 
     if (!_cameraReady) {
-      _showMessage(
-        'Kamera belum siap. Coba lagi setelah preview muncul.',
-      );
-
+      _showMessage('Kamera belum siap. Coba lagi setelah preview muncul.');
       return;
     }
 
@@ -590,8 +804,6 @@ class _S04SmartScanState extends State<S04SmartScan>
     });
 
     if (_zoomPanelOpen) {
-      // Panel selalu terbuka jika kamera siap.
-      // Tidak diblokir oleh batas zoom.
       if (!_zoomLoading && !_zoomAvailable) {
         unawaited(_readZoomLimits());
       } else if (_zoomAvailable) {
@@ -600,10 +812,6 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
   }
 
-  // ========================================
-  // TIMER MENUTUP ZOOM OTOMATIS
-  // ========================================
-
   void _scheduleZoomHide() {
     _zoomHideTimer?.cancel();
 
@@ -611,23 +819,16 @@ class _S04SmartScanState extends State<S04SmartScan>
       return;
     }
 
-    _zoomHideTimer = Timer(
-      const Duration(seconds: 2),
-      () {
-        if (!mounted || _disposing || _zoomDragging || !_zoomPanelOpen) {
-          return;
-        }
+    _zoomHideTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted || _disposing || _zoomDragging || !_zoomPanelOpen) {
+        return;
+      }
 
-        setState(() {
-          _zoomPanelOpen = false;
-        });
-      },
-    );
+      setState(() {
+        _zoomPanelOpen = false;
+      });
+    });
   }
-
-  // ========================================
-  // ZOOM MENGGUNAKAN SLIDER LANGSUNG
-  // ========================================
 
   void _changeZoom(double value) {
     final controller = _camera;
@@ -638,15 +839,13 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     final next = value.clamp(_minZoom, _maxZoom).toDouble();
 
-    // Sama seperti metode slider
-    // sebelumnya, tanpa gestur cubit.
     setState(() {
       _zoom = next;
     });
 
     final Future<void> operation = controller.setZoomLevel(next).catchError(
-          (Object _) {},
-        );
+      (Object _) {},
+    );
 
     _zoomOperations.add(operation);
 
@@ -658,16 +857,11 @@ class _S04SmartScanState extends State<S04SmartScan>
   }
 
   // ========================================
-  // MINI FLASH GLASS BUTTON
-  // SAME DESIGN AS FULLSCREEN CAMERA
-  //
-  // FLASH ON  : IKON PETIR PUTIH
-  // FLASH OFF : IKON PETIR PUTIH DICORET
+  // TOMBOL FLASH, AR LIVE, DAN MINI ZOOM
   // ========================================
 
   Widget _buildMiniFlashButton() {
     final enabled = _flashAvailable;
-
     final tooltip = _flashOn ? 'Matikan flash' : 'Nyalakan flash';
 
     return Semantics(
@@ -679,31 +873,20 @@ class _S04SmartScanState extends State<S04SmartScan>
         message: tooltip,
         child: ClipOval(
           child: BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: 15,
-              sigmaY: 15,
-            ),
+            filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                onTap: enabled
-                    ? () {
-                        unawaited(_toggleFlash());
-                      }
-                    : null,
+                onTap: enabled ? () => unawaited(_toggleFlash()) : null,
                 customBorder: const CircleBorder(),
                 child: Container(
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: glassColor.withValues(
-                      alpha: 0.43,
-                    ),
+                    color: glassColor.withValues(alpha: 0.43),
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: Colors.white.withValues(
-                        alpha: 0.28,
-                      ),
+                      color: Colors.white.withValues(alpha: 0.28),
                       width: 1,
                     ),
                   ),
@@ -718,9 +901,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                             ),
                           )
                         : AnimatedSwitcher(
-                            duration: const Duration(
-                              milliseconds: 150,
-                            ),
+                            duration: const Duration(milliseconds: 150),
                             child: Icon(
                               _flashOn
                                   ? Icons.flash_on_rounded
@@ -740,40 +921,84 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // TOMBOL MINI ZOOM
-  // ========================================
+  Widget _buildArToggleButton() {
+    return Tooltip(
+      message: _arEnabled
+          ? 'Matikan terjemahan AR real-time'
+          : 'Aktifkan terjemahan AR real-time',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(30),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: _busy || _suspended ? null : _toggleArLive,
+              borderRadius: BorderRadius.circular(30),
+              child: Container(
+                height: 42,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: _arEnabled
+                      ? colors.brandPrimary.withValues(alpha: 0.78)
+                      : glassColor.withValues(alpha: 0.43),
+                  borderRadius: BorderRadius.circular(30),
+                  border: Border.all(
+                    color: Colors.white.withValues(
+                      alpha: _arEnabled ? 0.55 : 0.28,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _arEnabled
+                            ? const Color(0xFF4ADE80)
+                            : Colors.white54,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _arEnabled ? 'AR Live' : 'AR Off',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildMiniZoomButton() {
     return ClipRRect(
       borderRadius: BorderRadius.circular(30),
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: 15,
-          sigmaY: 15,
-        ),
+        filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            // Tetap bisa ditekan.
-            // Fungsi memberikan pesan
-            // jika kamera belum siap.
             onTap: _toggleZoomPanel,
             borderRadius: BorderRadius.circular(30),
             child: Container(
               height: 42,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 13),
               decoration: BoxDecoration(
-                color: glassColor.withValues(
-                  alpha: 0.43,
-                ),
+                color: glassColor.withValues(alpha: 0.43),
                 borderRadius: BorderRadius.circular(30),
                 border: Border.all(
-                  color: Colors.white.withValues(
-                    alpha: 0.28,
-                  ),
+                  color: Colors.white.withValues(alpha: 0.28),
                 ),
               ),
               child: Row(
@@ -784,7 +1009,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                     color: Colors.white,
                     size: 18,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Text(
                     '${_zoom.toStringAsFixed(1)}×',
                     style: const TextStyle(
@@ -802,33 +1027,18 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // PANEL ZOOM GLASS
-  // ========================================
-
   Widget _buildZoomSlider() {
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: 15,
-          sigmaY: 15,
-        ),
+        filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
         child: Container(
           height: 54,
-          padding: const EdgeInsets.symmetric(
-            horizontal: 10,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: glassColor.withValues(
-              alpha: 0.43,
-            ),
+            color: glassColor.withValues(alpha: 0.43),
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: Colors.white.withValues(
-                alpha: 0.28,
-              ),
-            ),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
           ),
           child: Row(
             children: [
@@ -846,30 +1056,20 @@ class _S04SmartScanState extends State<S04SmartScan>
                 const Expanded(
                   child: Text(
                     'Menyiapkan zoom...',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: Colors.white, fontSize: 12),
                   ),
                 ),
               ] else if (!_zoomAvailable) ...[
                 Expanded(
                   child: Text(
                     _zoomError ?? 'Zoom belum tersedia.',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                    ),
+                    style: const TextStyle(color: Colors.white, fontSize: 11),
                     maxLines: 2,
                   ),
                 ),
                 IconButton(
                   tooltip: 'Coba baca zoom lagi',
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          unawaited(_readZoomLimits());
-                        },
+                  onPressed: _busy ? null : () => unawaited(_readZoomLimits()),
                   icon: const Icon(
                     Icons.refresh_rounded,
                     color: Colors.white,
@@ -893,13 +1093,9 @@ class _S04SmartScanState extends State<S04SmartScan>
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       activeTrackColor: colors.brandPrimary,
-                      inactiveTrackColor: Colors.white.withValues(
-                        alpha: 0.25,
-                      ),
+                      inactiveTrackColor: Colors.white.withValues(alpha: 0.25),
                       thumbColor: colors.brandPrimary,
-                      overlayColor: colors.brandPrimary.withValues(
-                        alpha: 0.15,
-                      ),
+                      overlayColor: colors.brandPrimary.withValues(alpha: 0.15),
                       trackHeight: 3.5,
                       thumbShape: const RoundSliderThumbShape(
                         enabledThumbRadius: 10,
@@ -908,12 +1104,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                     child: Slider(
                       min: _minZoom,
                       max: _maxZoom,
-                      value: _zoom
-                          .clamp(
-                            _minZoom,
-                            _maxZoom,
-                          )
-                          .toDouble(),
+                      value: _zoom.clamp(_minZoom, _maxZoom).toDouble(),
                       onChangeStart: (_) {
                         _zoomHideTimer?.cancel();
                         _zoomDragging = true;
@@ -927,8 +1118,6 @@ class _S04SmartScanState extends State<S04SmartScan>
                   ),
                 ),
               ],
-
-              // Tombol tutup zoom.
               IconButton(
                 tooltip: 'Tutup zoom',
                 onPressed: _busy ? null : _toggleZoomPanel,
@@ -937,10 +1126,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                   color: Colors.white,
                   size: 19,
                 ),
-                constraints: const BoxConstraints(
-                  minWidth: 38,
-                  minHeight: 38,
-                ),
+                constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
                 padding: EdgeInsets.zero,
               ),
             ],
@@ -950,57 +1136,162 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // KONTROL MINI ZOOM DALAM AREA KAMERA
-  // ========================================
-
   Widget _buildZoomControl() {
     return Align(
       alignment: Alignment.centerRight,
       child: AnimatedSwitcher(
-        duration: const Duration(
-          milliseconds: 180,
-        ),
+        duration: const Duration(milliseconds: 180),
         switchInCurve: Curves.easeOut,
         switchOutCurve: Curves.easeIn,
         child: _zoomPanelOpen
             ? SizedBox(
-                key: const ValueKey(
-                  'zoomSlider',
-                ),
+                key: const ValueKey('zoomSlider'),
                 width: double.infinity,
                 child: _buildZoomSlider(),
               )
-            : SizedBox(
-                key: const ValueKey(
-                  'miniZoom',
-                ),
-                child: _buildMiniZoomButton(),
+            : Row(
+                key: const ValueKey('arAndZoom'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildArToggleButton(),
+                  const SizedBox(width: 8),
+                  _buildMiniZoomButton(),
+                ],
               ),
       ),
     );
   }
 
-  // ========================================
-  // FLASH + MINI ZOOM GLASS
-  // ========================================
-
   Widget _buildCameraBottomControls() {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        // Flash tetap berada di kiri.
         _buildMiniFlashButton(),
-
-        const SizedBox(width: 12),
-
-        // Zoom tetap berada di kanan.
-        // Slider menggunakan ruang yang tersedia.
-        Expanded(
-          child: _buildZoomControl(),
-        ),
+        const SizedBox(width: 10),
+        Expanded(child: _buildZoomControl()),
       ],
     );
+  }
+
+  // ========================================
+  // OVERLAY AR TERJEMAHAN DI ATAS KATA INGGRIS
+  // ========================================
+
+  Widget _buildArOverlay() {
+    if (!_arEnabled ||
+        _arBlocks.isEmpty ||
+        _arImageWidth <= 0 ||
+        _arImageHeight <= 0) {
+      return const SizedBox.shrink();
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final frameW = constraints.maxWidth;
+        final frameH = constraints.maxHeight;
+        if (frameW <= 0 || frameH <= 0) {
+          return const SizedBox.shrink();
+        }
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final block in _arBlocks)
+              _buildArBubble(block, frameW, frameH),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildArBubble(OcrBlock block, double frameW, double frameH) {
+    final scaleX = frameW / _arImageWidth;
+    final scaleY = frameH / _arImageHeight;
+
+    final rawLeft = block.bbox.left * scaleX;
+    final rawTop = block.bbox.top * scaleY;
+    final rawWidth = block.bbox.width * scaleX;
+    final rawHeight = block.bbox.height * scaleY;
+
+    final boxWidth = rawWidth.clamp(68.0, frameW).toDouble();
+    final boxHeight =
+        math.max(rawHeight + 8.0, 28.0).clamp(28.0, 68.0).toDouble();
+    final left =
+        rawLeft.clamp(0.0, math.max(0.0, frameW - boxWidth)).toDouble();
+    final top = (rawTop - 3.0)
+        .clamp(0.0, math.max(0.0, frameH - boxHeight))
+        .toDouble();
+
+    return Positioned(
+      left: left,
+      top: top,
+      child: GestureDetector(
+        onTap: () {
+          if (_arFullText.trim().isNotEmpty) {
+            unawaited(_openArReview());
+          }
+        },
+        child: Container(
+          constraints: BoxConstraints(
+            minWidth: boxWidth,
+            maxWidth: math.max(boxWidth, frameW - left),
+            minHeight: boxHeight,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xE81B2347),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: const Color(0xFF8095FF).withValues(alpha: 0.90),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.35),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          alignment: Alignment.centerLeft,
+          child: Text(
+            block.translation,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openArReview() async {
+    if (_busy || _suspended || _arFullText.trim().isEmpty) return;
+
+    final capturedText = _arFullText;
+
+    setState(() {
+      _suspended = true;
+    });
+
+    try {
+      await _stopCamera();
+      if (!mounted) return;
+
+      await _openOcrResult(capturedText, sourceLabel: 'Kamera AR');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _suspended = false;
+        });
+        _syncCamera();
+      }
+    }
   }
 
   // ========================================
@@ -1035,9 +1326,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     if (!SettingsStore.notifier.value.hapticFeedback) return;
     try {
       await HapticFeedback.selectionClick();
-    } catch (_) {
-      // Getaran tidak boleh mengganggu OCR.
-    }
+    } catch (_) {}
   }
 
   void _swapLanguage() {
@@ -1046,16 +1335,12 @@ class _S04SmartScanState extends State<S04SmartScan>
     setState(() {
       _languageChosen = true;
       final previous = _sourceLanguage;
-
       _sourceLanguage = _targetLanguage;
       _targetLanguage = previous;
     });
   }
 
-  void _setLanguage(
-    String source,
-    String target,
-  ) {
+  void _setLanguage(String source, String target) {
     if (!mounted || _busy || _suspended) return;
 
     setState(() {
@@ -1075,12 +1360,7 @@ class _S04SmartScanState extends State<S04SmartScan>
         return SafeArea(
           top: false,
           child: Container(
-            padding: const EdgeInsets.fromLTRB(
-              22,
-              14,
-              22,
-              28,
-            ),
+            padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
             decoration: BoxDecoration(
               color: colors.surface,
               borderRadius: const BorderRadius.vertical(
@@ -1113,21 +1393,14 @@ class _S04SmartScanState extends State<S04SmartScan>
                 const SizedBox(height: 8),
                 Text(
                   'Tentukan arah bahasa yang digunakan.',
-                  style: TextStyle(
-                    color: colors.muted,
-                    fontSize: 13,
-                  ),
+                  style: TextStyle(color: colors.muted, fontSize: 13),
                 ),
                 const SizedBox(height: 24),
                 _languageOption(
                   title: 'English → Indonesia',
                   selected: _sourceLanguage == 'English',
                   onTap: () {
-                    _setLanguage(
-                      'English',
-                      'Indonesia',
-                    );
-
+                    _setLanguage('English', 'Indonesia');
                     Navigator.pop(sheetContext);
                   },
                 ),
@@ -1136,11 +1409,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                   title: 'Indonesia → English',
                   selected: _sourceLanguage == 'Indonesia',
                   onTap: () {
-                    _setLanguage(
-                      'Indonesia',
-                      'English',
-                    );
-
+                    _setLanguage('Indonesia', 'English');
                     Navigator.pop(sheetContext);
                   },
                 ),
@@ -1164,10 +1433,7 @@ class _S04SmartScanState extends State<S04SmartScan>
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 17,
-            vertical: 17,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 17),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
@@ -1187,10 +1453,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                 ),
               ),
               if (selected)
-                Icon(
-                  Icons.check_circle_rounded,
-                  color: colors.primary,
-                ),
+                Icon(Icons.check_circle_rounded, color: colors.primary),
             ],
           ),
         ),
@@ -1199,7 +1462,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   }
 
   // ========================================
-  // TOMBOL GLASS BULAT
+  // HEADER SCANNER
   // ========================================
 
   Widget _glassCircleButton({
@@ -1211,10 +1474,7 @@ class _S04SmartScanState extends State<S04SmartScan>
       message: tooltip,
       child: ClipOval(
         child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: 15,
-            sigmaY: 15,
-          ),
+          filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
           child: Material(
             color: Colors.transparent,
             child: InkWell(
@@ -1224,14 +1484,10 @@ class _S04SmartScanState extends State<S04SmartScan>
                 width: 49,
                 height: 49,
                 decoration: BoxDecoration(
-                  color: glassColor.withValues(
-                    alpha: 0.43,
-                  ),
+                  color: glassColor.withValues(alpha: 0.43),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: Colors.white.withValues(
-                      alpha: 0.28,
-                    ),
+                    color: Colors.white.withValues(alpha: 0.28),
                   ),
                 ),
                 child: Center(
@@ -1249,30 +1505,17 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // PEMILIH BAHASA GLASS
-  // ========================================
-
   Widget _buildGlassLanguagePicker() {
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: 15,
-          sigmaY: 15,
-        ),
+        filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
         child: Container(
           height: 49,
           decoration: BoxDecoration(
-            color: glassColor.withValues(
-              alpha: 0.43,
-            ),
+            color: glassColor.withValues(alpha: 0.43),
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: Colors.white.withValues(
-                alpha: 0.28,
-              ),
-            ),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
           ),
           child: Row(
             children: [
@@ -1283,9 +1526,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                     onTap: _showLanguagePicker,
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
@@ -1307,10 +1548,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                 tooltip: 'Tukar bahasa',
                 onPressed: _busy || _suspended ? null : _swapLanguage,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(
-                  minWidth: 42,
-                  minHeight: 42,
-                ),
+                constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
                 icon: const Icon(
                   Icons.swap_horiz_rounded,
                   color: Colors.white,
@@ -1324,10 +1562,6 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // HEADER SCANNER
-  // ========================================
-
   Widget _buildScannerHeader() {
     return Row(
       children: [
@@ -1337,75 +1571,54 @@ class _S04SmartScanState extends State<S04SmartScan>
           onTap: _busy || _suspended ? null : () => openTab(context, 0),
         ),
         const SizedBox(width: 9),
-        Expanded(
-          child: _buildGlassLanguagePicker(),
-        ),
+        Expanded(child: _buildGlassLanguagePicker()),
         const SizedBox(width: 9),
         _glassCircleButton(
           icon: Icons.fullscreen_rounded,
           tooltip: 'Kamera fullscreen',
-          onTap: _busy || _suspended
-              ? null
-              : () {
-                  unawaited(_openFullCamera());
-                },
+          onTap: _busy || _suspended ? null : () => unawaited(_openFullCamera()),
         ),
       ],
     );
   }
 
-  // ========================================
-  // MENAMPILKAN PESAN
-  // ========================================
-
   void _showMessage(String message) {
     if (!mounted || _disposing) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
   }
-
-  // ========================================
-  // HASIL OCR
-  // ========================================
 
   Future<void> _openOcrResult(
     String text, {
     String? imagePath,
+    String? sourceLabel,
   }) async {
     if (!mounted || _disposing || text.trim().isEmpty) {
       return;
     }
 
-    final englishToIndonesian = _sourceLanguage == 'English';
     final route = MaterialPageRoute<void>(
       builder: (_) => S05OcrReview(
         initialText: text,
         imagePath: imagePath,
-        englishToIndonesian: englishToIndonesian,
+        englishToIndonesian: true,
+        sourceLabel: sourceLabel,
       ),
     );
 
     await Navigator.of(context).push<void>(route);
-
     await route.completed;
   }
-
-  // ========================================
-  // BUKA KAMERA FULLSCREEN
-  // ========================================
 
   Future<void> _openFullCamera() async {
     if (_busy || _suspended) return;
 
     if (kIsWeb) {
-      _showMessage(
-        'Kamera fullscreen tersedia di HP Android.',
-      );
-
+      _showMessage('Kamera fullscreen tersedia di HP Android.');
       return;
     }
 
@@ -1415,8 +1628,6 @@ class _S04SmartScanState extends State<S04SmartScan>
     });
 
     try {
-      // Flash otomatis dimatikan ketika
-      // kamera Smart Scan dihentikan.
       await _stopCamera();
 
       if (!mounted) return;
@@ -1426,18 +1637,15 @@ class _S04SmartScanState extends State<S04SmartScan>
       );
 
       final scannedText = await Navigator.of(context).push<String>(route);
-
       await route.completed;
 
       if (!mounted) return;
 
       if (scannedText != null && scannedText.trim().isNotEmpty) {
-        await _openOcrResult(scannedText);
+        await _openOcrResult(scannedText, sourceLabel: 'Kamera');
       }
     } catch (_) {
-      _showMessage(
-        'Mode kamera fullscreen gagal dibuka.',
-      );
+      _showMessage('Mode kamera fullscreen gagal dibuka.');
     } finally {
       if (mounted) {
         setState(() {
@@ -1445,15 +1653,14 @@ class _S04SmartScanState extends State<S04SmartScan>
           _error = null;
         });
 
-        _tabVisible = TickerMode.of(context);
-
+        _tabVisible = TickerMode.valuesOf(context).enabled;
         _syncCamera();
       }
     }
   }
 
   // ========================================
-  // MENGAMBIL KOORDINAT BINGKAI SCAN
+  // KOORDINAT BINGKAI & CROP FOTO
   // ========================================
 
   Rect? _getScanFrame() {
@@ -1465,7 +1672,6 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
 
     final previewObject = previewContext.findRenderObject();
-
     final frameObject = frameContext.findRenderObject();
 
     if (previewObject is! RenderBox ||
@@ -1479,50 +1685,22 @@ class _S04SmartScanState extends State<S04SmartScan>
       return null;
     }
 
-    // Ambil posisi bingkai yang benar-benar
-    // ditampilkan pada layar.
-    final globalTopLeft = frameObject.localToGlobal(
-      Offset.zero,
-    );
-
+    final globalTopLeft = frameObject.localToGlobal(Offset.zero);
     final globalBottomRight = frameObject.localToGlobal(
-      Offset(
-        frameObject.size.width,
-        frameObject.size.height,
-      ),
+      Offset(frameObject.size.width, frameObject.size.height),
     );
 
-    // Konversi posisi bingkai ke dalam
-    // koordinat lokal preview kamera.
-    final localTopLeft = previewObject.globalToLocal(
-      globalTopLeft,
-    );
+    final localTopLeft = previewObject.globalToLocal(globalTopLeft);
+    final localBottomRight = previewObject.globalToLocal(globalBottomRight);
 
-    final localBottomRight = previewObject.globalToLocal(
-      globalBottomRight,
-    );
-
-    final frame = Rect.fromPoints(
-      localTopLeft,
-      localBottomRight,
-    );
-
+    final frame = Rect.fromPoints(localTopLeft, localBottomRight);
     final previewRect = Offset.zero & previewObject.size;
+    final clippedFrame = frame.intersect(previewRect);
 
-    final clippedFrame = frame.intersect(
-      previewRect,
-    );
-
-    if (clippedFrame.isEmpty) {
-      return null;
-    }
+    if (clippedFrame.isEmpty) return null;
 
     return clippedFrame;
   }
-
-  // ========================================
-  // CROP GAMBAR SESUAI BINGKAI SMART SCAN
-  // ========================================
 
   Future<File> _cropScanFrame({
     required XFile photo,
@@ -1532,32 +1710,19 @@ class _S04SmartScanState extends State<S04SmartScan>
     required bool mirrored,
   }) async {
     final bytes = await photo.readAsBytes();
-
     final decodedImage = img.decodeImage(bytes);
 
     if (decodedImage == null) {
-      throw StateError(
-        'Gambar tidak dapat dibaca.',
-      );
+      throw StateError('Gambar tidak dapat dibaca.');
     }
 
-    // Sesuaikan orientasi foto berdasarkan EXIF.
-    final image = img.bakeOrientation(
-      decodedImage,
-    );
-
+    final image = img.bakeOrientation(decodedImage);
     final imageWidth = image.width.toDouble();
     final imageHeight = image.height.toDouble();
 
     if (viewport.isEmpty || preview.isEmpty) {
-      throw StateError(
-        'Ukuran preview kamera tidak valid.',
-      );
+      throw StateError('Ukuran preview kamera tidak valid.');
     }
-
-    // ======================================
-    // HITUNG BOXFIT.COVER
-    // ======================================
 
     final scale = math.max(
       viewport.width / preview.width,
@@ -1568,101 +1733,61 @@ class _S04SmartScanState extends State<S04SmartScan>
     final renderedHeight = preview.height * scale;
 
     final offsetX = (renderedWidth - viewport.width) / 2;
-
     final offsetY = (renderedHeight - viewport.height) / 2;
 
-    // ======================================
-    // NORMALISASI KOORDINAT BINGKAI
-    // ======================================
-
     double normalizedLeft = (frame.left + offsetX) / renderedWidth;
-
     double normalizedRight = (frame.right + offsetX) / renderedWidth;
-
     final normalizedTop = (frame.top + offsetY) / renderedHeight;
-
     final normalizedBottom = (frame.bottom + offsetY) / renderedHeight;
 
-    // Penyesuaian jika kamera depan digunakan.
     if (mirrored) {
       final previousLeft = normalizedLeft;
-
       normalizedLeft = 1.0 - normalizedRight;
       normalizedRight = 1.0 - previousLeft;
     }
 
-    // ======================================
-    // SESUAIKAN RASIO PREVIEW DAN FOTO
-    // ======================================
-
     final previewRatio = preview.width / preview.height;
-
     final imageRatio = imageWidth / imageHeight;
 
     double visibleWidth = imageWidth;
     double visibleHeight = imageHeight;
-
     double imageOffsetX = 0;
     double imageOffsetY = 0;
 
     if (imageRatio > previewRatio) {
       visibleWidth = imageHeight * previewRatio;
-
       imageOffsetX = (imageWidth - visibleWidth) / 2;
     } else if (imageRatio < previewRatio) {
       visibleHeight = imageWidth / previewRatio;
-
       imageOffsetY = (imageHeight - visibleHeight) / 2;
     }
 
-    // ======================================
-    // KONVERSI KE PIKSEL GAMBAR
-    // ======================================
-
     final cropLeft = (imageOffsetX + normalizedLeft * visibleWidth)
         .ceil()
-        .clamp(
-          0,
-          image.width - 1,
-        )
+        .clamp(0, image.width - 1)
         .toInt();
 
     final cropTop = (imageOffsetY + normalizedTop * visibleHeight)
         .ceil()
-        .clamp(
-          0,
-          image.height - 1,
-        )
+        .clamp(0, image.height - 1)
         .toInt();
 
     final cropRight = (imageOffsetX + normalizedRight * visibleWidth)
         .floor()
-        .clamp(
-          cropLeft + 1,
-          image.width,
-        )
+        .clamp(cropLeft + 1, image.width)
         .toInt();
 
     final cropBottom = (imageOffsetY + normalizedBottom * visibleHeight)
         .floor()
-        .clamp(
-          cropTop + 1,
-          image.height,
-        )
+        .clamp(cropTop + 1, image.height)
         .toInt();
 
     final cropWidth = cropRight - cropLeft;
     final cropHeight = cropBottom - cropTop;
 
     if (cropWidth <= 0 || cropHeight <= 0) {
-      throw StateError(
-        'Area bingkai scan tidak valid.',
-      );
+      throw StateError('Area bingkai scan tidak valid.');
     }
-
-    // ======================================
-    // POTONG GAMBAR
-    // ======================================
 
     final croppedImage = img.copyCrop(
       image,
@@ -1672,23 +1797,13 @@ class _S04SmartScanState extends State<S04SmartScan>
       height: cropHeight,
     );
 
-    // ======================================
-    // SIMPAN HASIL CROP SEMENTARA
-    // ======================================
-
-    final croppedFile = File(
-      '${photo.path}_smart_scan_crop.jpg',
-    );
+    final croppedFile = File('${photo.path}_smart_scan_crop.jpg');
 
     try {
       await croppedFile.writeAsBytes(
-        img.encodeJpg(
-          croppedImage,
-          quality: 95,
-        ),
+        img.encodeJpg(croppedImage, quality: 95),
         flush: true,
       );
-
       return croppedFile;
     } catch (_) {
       try {
@@ -1696,33 +1811,21 @@ class _S04SmartScanState extends State<S04SmartScan>
           await croppedFile.delete();
         }
       } catch (_) {}
-
       rethrow;
     }
   }
 
-  // ========================================
-  // MEMBERSIHKAN FOTO SEMENTARA
-  // ========================================
-
-  Future<void> _deleteTemporaryFile(
-    File? file,
-  ) async {
+  Future<void> _deleteTemporaryFile(File? file) async {
     if (file == null) return;
-
     try {
       if (await file.exists()) {
         await file.delete();
       }
-    } catch (_) {
-      // Abaikan jika file sudah dihapus
-      // atau tidak dapat diakses.
-    }
+    } catch (_) {}
   }
 
   // ========================================
-  // PINDAI KAMERA REAL-TIME
-  // OCR HANYA MEMBACA AREA BINGKAI
+  // PINDAI KAMERA (TOMBOL SHUTTER)
   // ========================================
 
   Future<void> _scanCamera() async {
@@ -1733,31 +1836,19 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
 
     final previewObject = _previewKey.currentContext?.findRenderObject();
-
     final previewSize = controller.value.previewSize;
-
     final frame = _getScanFrame();
 
     if (previewObject is! RenderBox ||
         !previewObject.hasSize ||
         previewSize == null ||
         frame == null) {
-      _showMessage(
-        'Area scan belum siap. Coba lagi.',
-      );
-
+      _showMessage('Area scan belum siap. Coba lagi.');
       return;
     }
 
-    // Ukuran area preview kamera.
     final viewport = previewObject.size;
-
-    // Preview menggunakan orientasi portrait.
-    final preview = Size(
-      previewSize.height,
-      previewSize.width,
-    );
-
+    final preview = Size(previewSize.height, previewSize.width);
     final mirrored =
         controller.description.lensDirection == CameraLensDirection.front;
 
@@ -1768,30 +1859,19 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     unawaited(_scanHaptic());
 
-    final recognizer = TextRecognizer(
-      script: TextRecognitionScript.latin,
-    );
-
     XFile? photo;
     File? croppedFile;
 
     try {
-      // ====================================
-      // TUNGGU OPERASI ZOOM SELESAI
-      // ====================================
+      // Hentikan stream AR sebelum mengambil foto resolusi penuh
+      await _stopArStream(controller);
 
       final operations = _zoomOperations.toList();
-
       if (operations.isNotEmpty) {
         await Future.wait(operations);
       }
 
-      // ====================================
-      // TUNGGU OPERASI FLASH SELESAI
-      // ====================================
-
       final flashOperation = _flashOperation;
-
       if (flashOperation != null) {
         await flashOperation;
       }
@@ -1803,12 +1883,6 @@ class _S04SmartScanState extends State<S04SmartScan>
         return;
       }
 
-      // ====================================
-      // AMBIL FOTO
-      // ====================================
-
-      // Flash tetap menyala jika sebelumnya
-      // diaktifkan oleh pengguna.
       photo = await controller.takePicture();
 
       if (!mounted ||
@@ -1817,10 +1891,6 @@ class _S04SmartScanState extends State<S04SmartScan>
           !identical(_camera, controller)) {
         return;
       }
-
-      // ====================================
-      // CROP SESUAI BINGKAI SMART SCAN
-      // ====================================
 
       croppedFile = await _cropScanFrame(
         photo: photo,
@@ -1837,14 +1907,12 @@ class _S04SmartScanState extends State<S04SmartScan>
         return;
       }
 
-      // ====================================
-      // OCR HANYA MEMBACA HASIL CROP
-      // ====================================
-
-      final result = await recognizer.processImage(
-        InputImage.fromFilePath(
-          croppedFile.path,
-        ),
+      final result = await OcrPdfService.scanImagePath(
+        croppedFile.path,
+        sourceLang: 'en',
+        targetLang: 'id',
+        translate: false,
+        mode: 'photo',
       );
 
       if (!mounted ||
@@ -1854,59 +1922,34 @@ class _S04SmartScanState extends State<S04SmartScan>
         return;
       }
 
-      final text = result.text.trim();
+      final text = result.fullText.trim();
 
       if (text.isEmpty) {
         _showMessage(
-          'Tidak ada teks di dalam bingkai. '
-          'Coba dekatkan kamera.',
+          'Tidak ada teks di dalam bingkai. Coba dekatkan kamera.',
         );
-
         return;
       }
-
-      // Foto crop dipertahankan sampai halaman hasil ditutup.
-      // Pembersihan tetap dilakukan di blok finally.
-
-      if (!mounted ||
-          _disposing ||
-          !_cameraReady ||
-          !identical(_camera, controller)) {
-        return;
-      }
-
-      // ====================================
-      // HENTIKAN KAMERA SEBELUM HASIL OCR
-      // ====================================
 
       _suspended = true;
-
-      // Flash otomatis dimatikan melalui
-      // proses penghentian kamera.
       await _stopCamera();
 
       if (!mounted) return;
 
-      await _openOcrResult(text, imagePath: croppedFile.path);
+      await _openOcrResult(
+        text,
+        imagePath: croppedFile.path,
+        sourceLabel: 'Kamera',
+      );
+    } on TranslationException catch (e) {
+      _showMessage(e.message);
     } catch (_) {
-      _showMessage(
-        'Gagal memindai teks. Coba lagi.',
-      );
+      _showMessage('Gagal memindai teks. Coba lagi.');
     } finally {
-      try {
-        await recognizer.close();
-      } catch (_) {}
-
-      // Pastikan file sementara dibersihkan
-      // meskipun proses OCR gagal.
-      await _deleteTemporaryFile(
-        croppedFile,
-      );
+      await _deleteTemporaryFile(croppedFile);
 
       if (photo != null) {
-        await _deleteTemporaryFile(
-          File(photo.path),
-        );
+        await _deleteTemporaryFile(File(photo.path));
       }
 
       if (mounted) {
@@ -1916,23 +1959,22 @@ class _S04SmartScanState extends State<S04SmartScan>
         });
 
         _syncCamera();
+        if (_cameraReady && _arEnabled) {
+          unawaited(_startArStream());
+        }
       }
     }
   }
 
   // ========================================
-  // AMBIL FOTO DARI GALERI
-  // TETAP MEMBACA SELURUH FOTO
+  // GALERI & IMPOR PDF
   // ========================================
 
   Future<void> _openGallery() async {
     if (_busy || _suspended) return;
 
     if (kIsWeb) {
-      _showMessage(
-        'OCR foto tersedia di aplikasi Android.',
-      );
-
+      _showMessage('OCR foto tersedia di aplikasi Android.');
       return;
     }
 
@@ -1941,57 +1983,35 @@ class _S04SmartScanState extends State<S04SmartScan>
       _suspended = true;
     });
 
-    TextRecognizer? recognizer;
-
     try {
-      // Flash otomatis dimatikan ketika
-      // kamera dihentikan.
       await _stopCamera();
-
       if (!mounted) return;
 
-      final photo = await _imagePicker.pickImage(
-        source: ImageSource.gallery,
-      );
+      final photo = await _imagePicker.pickImage(source: ImageSource.gallery);
+      if (!mounted || photo == null) return;
 
-      if (!mounted || photo == null) {
-        return;
-      }
-
-      recognizer = TextRecognizer(
-        script: TextRecognitionScript.latin,
-      );
-
-      // Galeri tidak menggunakan bingkai kamera,
-      // sehingga seluruh foto tetap dibaca.
-      final result = await recognizer.processImage(
-        InputImage.fromFilePath(photo.path),
+      final result = await OcrPdfService.scanImagePath(
+        photo.path,
+        sourceLang: 'en',
+        targetLang: 'id',
+        translate: false,
+        mode: 'photo',
       );
 
       if (!mounted) return;
 
-      final text = result.text.trim();
-
+      final text = result.fullText.trim();
       if (text.isEmpty) {
-        _showMessage(
-          'Tidak ditemukan teks pada foto.',
-        );
-
+        _showMessage('Tidak ditemukan teks pada foto.');
         return;
       }
 
-      await _openOcrResult(text, imagePath: photo.path);
+      await _openOcrResult(text, imagePath: photo.path, sourceLabel: 'Galeri');
+    } on TranslationException catch (e) {
+      _showMessage(e.message);
     } catch (_) {
-      _showMessage(
-        'Gagal membaca foto dari galeri.',
-      );
+      _showMessage('Gagal membaca foto dari galeri.');
     } finally {
-      if (recognizer != null) {
-        try {
-          await recognizer.close();
-        } catch (_) {}
-      }
-
       if (mounted) {
         setState(() {
           _busy = false;
@@ -2002,10 +2022,6 @@ class _S04SmartScanState extends State<S04SmartScan>
       }
     }
   }
-
-  // ========================================
-  // IMPOR DOKUMEN / PDF
-  // ========================================
 
   Future<void> _openImport() async {
     if (_busy || _suspended) return;
@@ -2015,10 +2031,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     });
 
     try {
-      // Flash otomatis dimatikan sebelum
-      // membuka halaman impor.
       await _stopCamera();
-
       if (!mounted) return;
 
       final route = MaterialPageRoute<void>(
@@ -2026,12 +2039,9 @@ class _S04SmartScanState extends State<S04SmartScan>
       );
 
       await Navigator.of(context).push<void>(route);
-
       await route.completed;
     } catch (_) {
-      _showMessage(
-        'Gagal membuka impor dokumen.',
-      );
+      _showMessage('Gagal membuka impor dokumen.');
     } finally {
       if (mounted) {
         setState(() {
@@ -2044,7 +2054,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   }
 
   // ========================================
-  // LIVE CAMERA PREVIEW
+  // LIVE CAMERA PREVIEW & AREA SCANNER
   // ========================================
 
   Widget _buildLivePreview() {
@@ -2069,9 +2079,7 @@ class _S04SmartScanState extends State<S04SmartScan>
                     ),
                     const SizedBox(height: 12),
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 25,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 25),
                       child: Text(
                         _error!,
                         textAlign: TextAlign.center,
@@ -2087,12 +2095,9 @@ class _S04SmartScanState extends State<S04SmartScan>
                         setState(() {
                           _error = null;
                         });
-
                         _syncCamera();
                       },
-                      child: const Text(
-                        'Coba Lagi',
-                      ),
+                      child: const Text('Coba Lagi'),
                     ),
                   ],
                 ),
@@ -2118,14 +2123,13 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // AREA SCANNER
-  // FLASH + MINI ZOOM GLASS
-  // ========================================
+  Widget _buildScanner(double scanHeight) {
+    final hintText = _arEnabled
+        ? (_arBlocks.isNotEmpty
+              ? 'Ketuk kotak terjemahan AR untuk detail'
+              : 'AR Live aktif • Arahkan ke teks bahasa Inggris')
+        : 'Arahkan kamera ke teks yang jelas';
 
-  Widget _buildScanner(
-    double scanHeight,
-  ) {
     return Container(
       width: double.infinity,
       height: scanHeight,
@@ -2136,10 +2140,6 @@ class _S04SmartScanState extends State<S04SmartScan>
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          // ==================================
-          // KAMERA REAL-TIME
-          // ==================================
-
           Positioned.fill(
             child: SizedBox.expand(
               key: _previewKey,
@@ -2147,38 +2147,29 @@ class _S04SmartScanState extends State<S04SmartScan>
             ),
           ),
 
-          // ==================================
-          // EMPAT SUDUT SCAN
-          // SEKALIGUS BATAS AREA OCR
-          // ==================================
-
+          // Bingkai Scan + Overlay AR Real-Time
           Positioned(
             left: _frameHorizontal,
             right: _frameHorizontal,
             top: scanHeight * _frameTop,
             bottom: scanHeight * _frameBottom,
-            child: IgnorePointer(
-              child: CustomPaint(
-                key: _scanFrameKey,
-                painter: _ScannerCornersPainter(),
-              ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      key: _scanFrameKey,
+                      painter: _ScannerCornersPainter(),
+                    ),
+                  ),
+                ),
+                Positioned.fill(child: _buildArOverlay()),
+              ],
             ),
           ),
 
-          // ==================================
-          // HEADER GLASS
-          // ==================================
-
-          Positioned(
-            top: 17,
-            left: 17,
-            right: 17,
-            child: _buildScannerHeader(),
-          ),
-
-          // ==================================
-          // PETUNJUK SCAN
-          // ==================================
+          Positioned(top: 17, left: 17, right: 17, child: _buildScannerHeader()),
 
           Positioned(
             left: 20,
@@ -2192,27 +2183,17 @@ class _S04SmartScanState extends State<S04SmartScan>
                     vertical: 9,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(
-                      alpha: 0.45,
-                    ),
+                    color: Colors.black.withValues(alpha: 0.45),
                     borderRadius: BorderRadius.circular(24),
                   ),
-                  child: const Text(
-                    'Arahkan kamera ke teks yang jelas',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                    ),
+                  child: Text(
+                    hintText,
+                    style: const TextStyle(color: Colors.white, fontSize: 11),
                   ),
                 ),
               ),
             ),
           ),
-
-          // ==================================
-          // FLASH + MINI ZOOM GLASS
-          // FLASH KIRI - ZOOM KANAN
-          // ==================================
 
           Positioned(
             left: 17,
@@ -2236,21 +2217,13 @@ class _S04SmartScanState extends State<S04SmartScan>
         _sideAction(
           icon: Icons.photo_library_outlined,
           label: 'Galeri',
-          onTap: _busy || _suspended
-              ? null
-              : () {
-                  unawaited(_openGallery());
-                },
+          onTap: _busy || _suspended ? null : () => unawaited(_openGallery()),
         ),
         _buildScanButton(),
         _sideAction(
           icon: Icons.file_upload_outlined,
           label: 'Impor',
-          onTap: _busy || _suspended
-              ? null
-              : () {
-                  unawaited(_openImport());
-                },
+          onTap: _busy || _suspended ? null : () => unawaited(_openImport()),
         ),
       ],
     );
@@ -2262,9 +2235,7 @@ class _S04SmartScanState extends State<S04SmartScan>
         InkWell(
           borderRadius: BorderRadius.circular(60),
           onTap: _cameraReady && !_busy && !_changingFlash
-              ? () {
-                  unawaited(_scanCamera());
-                }
+              ? () => unawaited(_scanCamera())
               : null,
           child: Container(
             width: 82,
@@ -2272,10 +2243,7 @@ class _S04SmartScanState extends State<S04SmartScan>
             padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(
-                color: colors.primary,
-                width: 3,
-              ),
+              border: Border.all(color: colors.primary, width: 3),
             ),
             child: Container(
               decoration: BoxDecoration(
@@ -2326,10 +2294,7 @@ class _S04SmartScanState extends State<S04SmartScan>
             height: 62,
             decoration: BoxDecoration(
               color: colors.surface,
-              border: Border.all(
-                color: colors.border,
-                width: 1.3,
-              ),
+              border: Border.all(color: colors.border, width: 1.3),
               borderRadius: BorderRadius.circular(18),
             ),
             child: Icon(
@@ -2339,21 +2304,11 @@ class _S04SmartScanState extends State<S04SmartScan>
             ),
           ),
           const SizedBox(height: 7),
-          Text(
-            label,
-            style: TextStyle(
-              color: colors.muted,
-              fontSize: 12,
-            ),
-          ),
+          Text(label, style: TextStyle(color: colors.muted, fontSize: 12)),
         ],
       ),
     );
   }
-
-  // ========================================
-  // NAVIGASI BAWAH
-  // ========================================
 
   Widget _buildBottomNavigation() {
     const icons = [
@@ -2364,28 +2319,13 @@ class _S04SmartScanState extends State<S04SmartScan>
       Icons.settings_outlined,
     ];
 
-    const labels = [
-      'Translate',
-      'Scan',
-      'Learn',
-      'Library',
-      'Settings',
-    ];
+    const labels = ['Translate', 'Scan', 'Learn', 'Library', 'Settings'];
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(
-        12,
-        9,
-        12,
-        8,
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border(
-          top: BorderSide(
-            color: colors.border,
-          ),
-        ),
+        border: Border(top: BorderSide(color: colors.border)),
       ),
       child: Row(
         children: List.generate(5, (index) {
@@ -2433,21 +2373,10 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // HALAMAN UTAMA
-  // ========================================
-
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.sizeOf(context).height;
-
-    final scanHeight = (screenHeight * 0.59)
-        .clamp(
-          360.0,
-          530.0,
-        )
-        .toDouble();
-
+    final scanHeight = (screenHeight * 0.59).clamp(360.0, 530.0).toDouble();
     final embedded = MainTabShell.isEmbedded(context);
 
     return Scaffold(
@@ -2458,12 +2387,7 @@ class _S04SmartScanState extends State<S04SmartScan>
             Expanded(
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  20,
-                  18,
-                  20,
-                  16,
-                ),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
                 child: Column(
                   children: [
                     _buildScanner(scanHeight),
@@ -2481,14 +2405,11 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
-  // ========================================
-  // DISPOSE
-  // ========================================
-
   @override
   void dispose() {
     _disposing = true;
     ++_cameraVersion;
+    _arGeneration++;
 
     _zoomHideTimer?.cancel();
 
@@ -2496,19 +2417,150 @@ class _S04SmartScanState extends State<S04SmartScan>
     SettingsStore.notifier.removeListener(_onSettingsChanged);
 
     final controller = _camera;
-
     _camera = null;
 
-    // Tunggu operasi kamera sebelum dispose.
-    // Flash juga dimatikan melalui fungsi ini.
     if (controller != null) {
-      unawaited(
-        _disposeCameraSafely(controller),
-      );
+      unawaited(_disposeCameraSafely(controller));
     }
 
     super.dispose();
   }
+}
+
+// ==========================================
+// BACKGROUND ISOLATE: CROP & ENCODE FRAME AR
+// ==========================================
+
+class _ArFramePayload {
+  final int width;
+  final int height;
+  final bool isBgra;
+  final int sensorOrientation;
+  final bool mirrored;
+  final double normLeft;
+  final double normTop;
+  final double normRight;
+  final double normBottom;
+  final Uint8List yBytes;
+  final int yRowStride;
+  final Uint8List uBytes;
+  final Uint8List vBytes;
+  final int uRowStride;
+  final int uPixelStride;
+  final int vRowStride;
+  final int vPixelStride;
+
+  const _ArFramePayload({
+    required this.width,
+    required this.height,
+    required this.isBgra,
+    required this.sensorOrientation,
+    required this.mirrored,
+    required this.normLeft,
+    required this.normTop,
+    required this.normRight,
+    required this.normBottom,
+    required this.yBytes,
+    required this.yRowStride,
+    required this.uBytes,
+    required this.vBytes,
+    required this.uRowStride,
+    required this.uPixelStride,
+    required this.vRowStride,
+    required this.vPixelStride,
+  });
+}
+
+Uint8List? _encodeArFrameCrop(_ArFramePayload p) {
+  final rawW = p.width;
+  final rawH = p.height;
+  if (rawW <= 0 || rawH <= 0) return null;
+
+  final isRotated90 = p.sensorOrientation == 90 || p.sensorOrientation == 270;
+  final rotW = isRotated90 ? rawH : rawW;
+  final rotH = isRotated90 ? rawW : rawH;
+
+  final cropX1 = (p.normLeft * rotW).floor().clamp(0, rotW - 1);
+  final cropY1 = (p.normTop * rotH).floor().clamp(0, rotH - 1);
+  final cropX2 = (p.normRight * rotW).ceil().clamp(cropX1 + 1, rotW);
+  final cropY2 = (p.normBottom * rotH).ceil().clamp(cropY1 + 1, rotH);
+
+  final cropW = cropX2 - cropX1;
+  final cropH = cropY2 - cropY1;
+  if (cropW < 16 || cropH < 16) return null;
+
+  const int maxDim = 560;
+  final double downscale = math.min(1.0, maxDim / math.max(cropW, cropH));
+  final int outW = math.max(16, (cropW * downscale).round());
+  final int outH = math.max(16, (cropH * downscale).round());
+
+  final outImg = img.Image(width: outW, height: outH);
+  final yLen = p.yBytes.length;
+  final uLen = p.uBytes.length;
+  final vLen = p.vBytes.length;
+
+  for (int oy = 0; oy < outH; oy++) {
+    final py = (cropY1 + (oy / downscale)).round().clamp(0, rotH - 1);
+    for (int ox = 0; ox < outW; ox++) {
+      int px = (cropX1 + (ox / downscale)).round().clamp(0, rotW - 1);
+      if (p.mirrored) {
+        px = rotW - 1 - px;
+      }
+
+      int sx;
+      int sy;
+      switch (p.sensorOrientation) {
+        case 90:
+          sx = py;
+          sy = rawH - 1 - px;
+          break;
+        case 270:
+          sx = rawW - 1 - py;
+          sy = px;
+          break;
+        case 180:
+          sx = rawW - 1 - px;
+          sy = rawH - 1 - py;
+          break;
+        default:
+          sx = px;
+          sy = py;
+      }
+
+      sx = sx.clamp(0, rawW - 1);
+      sy = sy.clamp(0, rawH - 1);
+
+      if (p.isBgra) {
+        final idx = sy * p.yRowStride + sx * 4;
+        if (idx + 2 < yLen) {
+          outImg.setPixelRgb(
+            ox,
+            oy,
+            p.yBytes[idx + 2],
+            p.yBytes[idx + 1],
+            p.yBytes[idx],
+          );
+        }
+      } else {
+        final yIdx = sy * p.yRowStride + sx;
+        final uIdx = (sy >> 1) * p.uRowStride + (sx >> 1) * p.uPixelStride;
+        final vIdx = (sy >> 1) * p.vRowStride + (sx >> 1) * p.vPixelStride;
+        if (yIdx >= yLen || uIdx >= uLen || vIdx >= vLen) continue;
+
+        final yVal = p.yBytes[yIdx];
+        final uVal = p.uBytes[uIdx] - 128;
+        final vVal = p.vBytes[vIdx] - 128;
+
+        final r = (yVal + ((1436 * vVal) >> 10)).clamp(0, 255);
+        final g = (yVal - ((352 * uVal + 731 * vVal) >> 10)).clamp(0, 255);
+        final b = (yVal + ((1815 * uVal) >> 10)).clamp(0, 255);
+
+        outImg.setPixelRgb(ox, oy, r, g, b);
+      }
+    }
+  }
+
+  return Uint8List.fromList(img.encodeJpg(outImg, quality: 78));
 }
 
 // ==========================================
@@ -2517,10 +2569,7 @@ class _S04SmartScanState extends State<S04SmartScan>
 
 class _ScannerCornersPainter extends CustomPainter {
   @override
-  void paint(
-    Canvas canvas,
-    Size size,
-  ) {
+  void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = const Color(0xFF8095FF)
       ..strokeWidth = 2.5
@@ -2534,57 +2583,28 @@ class _ScannerCornersPainter extends CustomPainter {
     final h = size.height;
 
     final path = Path()
-      // KIRI ATAS
       ..moveTo(0, length)
       ..lineTo(0, radius)
-      ..quadraticBezierTo(
-        0,
-        0,
-        radius,
-        0,
-      )
+      ..quadraticBezierTo(0, 0, radius, 0)
       ..lineTo(length, 0)
-
-      // KANAN ATAS
       ..moveTo(w - length, 0)
       ..lineTo(w - radius, 0)
-      ..quadraticBezierTo(
-        w,
-        0,
-        w,
-        radius,
-      )
+      ..quadraticBezierTo(w, 0, w, radius)
       ..lineTo(w, length)
-
-      // KIRI BAWAH
       ..moveTo(0, h - length)
       ..lineTo(0, h - radius)
-      ..quadraticBezierTo(
-        0,
-        h,
-        radius,
-        h,
-      )
+      ..quadraticBezierTo(0, h, radius, h)
       ..lineTo(length, h)
-
-      // KANAN BAWAH
       ..moveTo(w - length, h)
       ..lineTo(w - radius, h)
-      ..quadraticBezierTo(
-        w,
-        h,
-        w,
-        h - radius,
-      )
+      ..quadraticBezierTo(w, h, w, h - radius)
       ..lineTo(w, h - length);
 
     canvas.drawPath(path, paint);
   }
 
   @override
-  bool shouldRepaint(
-    covariant CustomPainter oldDelegate,
-  ) {
+  bool shouldRepaint(covariant CustomPainter oldDelegate) {
     return false;
   }
 }
