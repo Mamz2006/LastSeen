@@ -22,9 +22,6 @@ enum AppThemePreference { light, dark }
 
 // ==============================================
 // MODE TERJEMAHAN
-//
-// Preferensi untuk kebutuhan frontend.
-// Belum menjalankan model atau koneksi server.
 // ==============================================
 
 enum TranslationMode { online, offline, automatic }
@@ -70,6 +67,8 @@ class OfflineLanguagePack {
 // ==============================================
 
 class AppSettings {
+  static const String defaultApiBaseUrl = 'http://10.110.8.125:8000R-';
+
   // ==========================================
   // PROFIL PENGGUNA
   // ==========================================
@@ -88,10 +87,6 @@ class AppSettings {
 
   // ==========================================
   // MODE TERJEMAHAN & SERVER API
-  //
-  // Hanya menyimpan preferensi pengguna.
-  // Tidak melakukan permintaan jaringan.
-  // Tidak menjalankan model penerjemah.
   // ==========================================
 
   final TranslationMode translationMode;
@@ -135,15 +130,8 @@ class AppSettings {
     this.themePreference = AppThemePreference.light,
     this.appLanguage = 'id',
     this.defaultEnglishToIndonesian = true,
-
-    // Mode awal untuk preferensi penerjemahan.
-    // Tidak berarti model sudah tersedia.
     this.translationMode = TranslationMode.automatic,
-
-    // URL kosong sampai alamat server tersedia.
-    // Tidak menggunakan alamat server dummy.
-    this.serverApiUrl = '',
-
+    this.serverApiUrl = defaultApiBaseUrl,
     this.ttsSpeechRate = 0.45,
     this.autoPlayAudio = false,
     this.autoSaveScanHistory = true,
@@ -152,22 +140,9 @@ class AppSettings {
     this.reminderHour = 20,
     this.reminderMinute = 0,
     this.reminderDays = const [1, 2, 3, 4, 5, 6, 7],
-
-    // Tidak ada paket yang dianggap terunduh
-    // sebelum model bahasa asli tersedia.
     this.downloadedLanguageCodes = const [],
     this.downloadOverWifiOnly = true,
   });
-
-  // ==========================================
-  // KATALOG BAHASA OFFLINE
-  //
-  // sizeMb: 0 merupakan penanda sementara
-  // bahwa ukuran model belum diketahui.
-  //
-  // Ukuran sebenarnya ditentukan setelah
-  // model penerjemahan tersedia.
-  // ==========================================
 
   static const List<OfflineLanguagePack> catalog = [
     OfflineLanguagePack(
@@ -210,10 +185,6 @@ class AppSettings {
 
   // ==========================================
   // LABEL MODE TERJEMAHAN
-  //
-  // Mendukung Bahasa Indonesia dan English.
-  // Digunakan pada halaman Settings dan
-  // halaman penerjemahan nantinya.
   // ==========================================
 
   String get translationModeLabel {
@@ -241,15 +212,6 @@ class AppSettings {
 
   // ==========================================
   // VALIDASI FORMAT URL SERVER
-  //
-  // URL kosong diperbolehkan karena server
-  // belum diintegrasikan.
-  //
-  // URL yang diisi harus menggunakan HTTPS
-  // sesuai kebutuhan komunikasi server SRS.
-  //
-  // Validasi ini hanya memeriksa format.
-  // Tidak memeriksa apakah server aktif.
   // ==========================================
 
   static bool isValidServerApiUrl(String value) {
@@ -269,22 +231,14 @@ class AppSettings {
       return false;
     }
 
-    return uri.scheme.toLowerCase() == 'https' &&
+    final scheme = uri.scheme.toLowerCase();
+    return (scheme == 'http' || scheme == 'https') &&
         uri.hasAuthority &&
         uri.host.isNotEmpty &&
         uri.userInfo.isEmpty &&
         !uri.hasQuery &&
         !uri.hasFragment;
   }
-
-  // ==========================================
-  // STATUS KONFIGURASI SERVER
-  //
-  // True hanya berarti URL telah diisi dengan
-  // format yang valid.
-  //
-  // Bukan status koneksi atau health check.
-  // ==========================================
 
   bool get hasServerApiUrl =>
       serverApiUrl.trim().isNotEmpty && isValidServerApiUrl(serverApiUrl);
@@ -311,9 +265,7 @@ class AppSettings {
 
   String get formattedReminderTime {
     final hh = reminderHour.toString().padLeft(2, '0');
-
     final mm = reminderMinute.toString().padLeft(2, '0');
-
     return '$hh:$mm';
   }
 
@@ -332,16 +284,8 @@ class AppSettings {
         .toList(growable: false);
   }
 
-  // ==========================================
-  // JUMLAH PAKET TERUNDUH
-  // ==========================================
-
   int get downloadedPackCount =>
       offlinePacks.where((pack) => pack.downloaded).length;
-
-  // ==========================================
-  // TOTAL UKURAN PAKET
-  // ==========================================
 
   int get downloadedPackSizeMb => offlinePacks
       .where((pack) => pack.downloaded)
@@ -349,9 +293,6 @@ class AppSettings {
 
   // ==========================================
   // COPY SETTINGS
-  //
-  // Mengubah pengaturan tertentu tanpa
-  // menghilangkan pengaturan lainnya.
   // ==========================================
 
   AppSettings copyWith({
@@ -436,73 +377,28 @@ class AppSettings {
   // ==========================================
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
-    // ========================================
-    // KECEPATAN PELAFALAN
-    // ========================================
-
     final rawRate = json['ttsSpeechRate'];
-
     final parsedRate = rawRate is num ? rawRate.toDouble() : 0.45;
 
-    // ========================================
-    // TEMA APLIKASI
-    // ========================================
-
     final rawTheme = json['themePreference']?.toString();
-
     final theme = AppThemePreference.values.firstWhere(
       (item) => item.name == rawTheme,
       orElse: () => AppThemePreference.light,
     );
 
-    // ========================================
-    // BAHASA APLIKASI
-    // ========================================
-
     final rawLang = json['appLanguage']?.toString();
-
     final appLang = (rawLang == 'en' || rawLang == 'id') ? rawLang! : 'id';
 
-    // ========================================
-    // MODE TERJEMAHAN
-    //
-    // Pengaturan versi lama belum memiliki
-    // field translationMode.
-    //
-    // Gunakan Otomatis sebagai nilai awal
-    // tanpa menghapus preferensi lainnya.
-    // ========================================
-
     final rawMode = json['translationMode']?.toString();
-
     final mode = TranslationMode.values.firstWhere(
       (item) => item.name == rawMode,
       orElse: () => TranslationMode.automatic,
     );
 
-    // ========================================
-    // URL SERVER API
-    //
-    // Jika belum tersedia pada data lama,
-    // gunakan string kosong.
-    //
-    // Jangan menganggap server terhubung
-    // hanya karena URL telah tersimpan.
-    // ========================================
-
     final rawServerUrl = json['serverApiUrl']?.toString().trim() ?? '';
-
     final serverUrl = isValidServerApiUrl(rawServerUrl) ? rawServerUrl : '';
 
-    // ========================================
-    // HARI PENGINGAT BELAJAR
-    //
-    // Menggunakan list yang dapat diubah
-    // agar fungsi sort() tidak error.
-    // ========================================
-
     final rawDays = json['reminderDays'];
-
     final days = rawDays is List
         ? rawDays
               .whereType<num>()
@@ -514,38 +410,13 @@ class AppSettings {
 
     days.sort();
 
-    // ========================================
-    // PAKET BAHASA OFFLINE
-    //
-    // Abaikan status unduhan simulasi
-    // yang sebelumnya tersimpan.
-    //
-    // Belum ada model bahasa asli.
-    // ========================================
-
     final downloaded = <String>[];
-
-    // ========================================
-    // WAKTU PENGINGAT
-    // ========================================
-
     final hour = (json['reminderHour'] as num?)?.toInt() ?? 20;
-
     final minute = (json['reminderMinute'] as num?)?.toInt() ?? 0;
 
-    // ========================================
-    // PROFIL PENGGUNA
-    // ========================================
-
     final rawName = json['userName']?.toString().trim() ?? '';
-
     final rawHandle = json['userHandle']?.toString().trim() ?? '';
-
     final rawAvatar = (json['avatarIndex'] as num?)?.toInt() ?? 0;
-
-    // ========================================
-    // RETURN SETTINGS
-    // ========================================
 
     return AppSettings(
       userName: rawName.isEmpty ? 'Pelajar LastSeen' : rawName,
@@ -578,34 +449,12 @@ class AppSettings {
 class SettingsStore {
   SettingsStore._();
 
-  // ==========================================
-  // LOCAL STORAGE
-  // ==========================================
-
   static final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
-
-  // Storage key lama tetap dipertahankan
-  // agar pengaturan pengguna tidak hilang.
-
   static const String _settingsKey = 'lastseen_app_settings_v1';
-
-  // ==========================================
-  // SETTINGS NOTIFIER
-  //
-  // Memberitahukan perubahan pengaturan
-  // kepada halaman yang mendengarkannya.
-  // ==========================================
 
   static final ValueNotifier<AppSettings> notifier = ValueNotifier<AppSettings>(
     const AppSettings(),
   );
-
-  // ==========================================
-  // OPERATION QUEUE
-  //
-  // Menjalankan operasi penyimpanan secara
-  // berurutan untuk mengurangi konflik data.
-  // ==========================================
 
   static Future<void> _operationQueue = Future<void>.value();
 
@@ -615,7 +464,6 @@ class SettingsStore {
     _operationQueue = _operationQueue.then((_) async {
       try {
         final result = await operation();
-
         completer.complete(result);
       } catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
@@ -625,26 +473,15 @@ class SettingsStore {
     return completer.future;
   }
 
-  // ==========================================
-  // LOAD SETTINGS
-  // ==========================================
-
   static Future<AppSettings> load() {
     return _runExclusive<AppSettings>(() async {
       final raw = await _prefs.getString(_settingsKey);
 
-      // Pengguna baru atau pengaturan
-      // belum pernah disimpan.
-
       if (raw == null || raw.trim().isEmpty) {
         const defaults = AppSettings();
-
         notifier.value = defaults;
-
         return defaults;
       }
-
-      // Membaca pengaturan yang tersimpan.
 
       final decoded = jsonDecode(raw);
 
@@ -653,55 +490,27 @@ class SettingsStore {
       }
 
       final settings = AppSettings.fromJson(Map<String, dynamic>.from(decoded));
-
       notifier.value = settings;
-
       return settings;
     });
   }
 
-  // ==========================================
-  // SAVE SETTINGS
-  // ==========================================
-
   static Future<AppSettings> save(AppSettings settings) {
     return _runExclusive<AppSettings>(() async {
-      // Memastikan URL valid sebelum
-      // pengaturan ditulis ke penyimpanan.
-
       final validated = settings.copyWith();
-
       final encoded = jsonEncode(validated.toJson());
-
       await _prefs.setString(_settingsKey, encoded);
-
       notifier.value = validated;
-
       return validated;
     });
   }
-
-  // ==========================================
-  // UPDATE SETTINGS
-  //
-  // Membaca data lama sebelum melakukan
-  // perubahan terhadap pengaturan tertentu.
-  //
-  // Jika data lama tidak valid, penyimpanan
-  // dibatalkan agar data pengguna tidak
-  // langsung tertimpa.
-  // ==========================================
 
   static Future<AppSettings> update(
     AppSettings Function(AppSettings current) transform,
   ) {
     return _runExclusive<AppSettings>(() async {
       final raw = await _prefs.getString(_settingsKey);
-
       AppSettings current = notifier.value;
-
-      // Membaca data pengaturan terbaru
-      // yang tersimpan pada perangkat.
 
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -713,36 +522,12 @@ class SettingsStore {
         current = AppSettings.fromJson(Map<String, dynamic>.from(decoded));
       }
 
-      // Menerapkan perubahan yang diminta.
-      // Validasi dilakukan sebelum disimpan.
-
       final updated = transform(current).copyWith();
-
-      // Menyimpan hasil perubahan.
-
       await _prefs.setString(_settingsKey, jsonEncode(updated.toJson()));
-
-      // Memperbarui halaman yang menggunakan
-      // pengaturan aplikasi.
-
       notifier.value = updated;
-
       return updated;
     });
   }
-
-  // ==========================================
-  // RESET SETTINGS
-  //
-  // Mengembalikan pengaturan aplikasi
-  // ke nilai awal.
-  //
-  // Tidak menghapus kosakata atau progres
-  // yang tersimpan pada LearningStore.
-  //
-  // Mode terjemahan kembali ke Otomatis.
-  // Alamat URL server kembali kosong.
-  // ==========================================
 
   static Future<AppSettings> reset() {
     return save(const AppSettings());

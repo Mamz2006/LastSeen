@@ -6,13 +6,15 @@ import 'dart:ui';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
+import '../services/ocr_pdf_service.dart';
+import '../services/translation_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_extensions.dart';
 
 // LASTSEEN - FULLSCREEN CAMERA
 // MINI GLASS ZOOM + SAFE CAMERA EXIT + OCR CROP
+// (YOLOv8n + TrOCR-small via Flask API)
 
 class S04BCameraCapture extends StatefulWidget {
   const S04BCameraCapture({super.key});
@@ -883,7 +885,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       throw StateError('Gambar tidak dapat dibaca.');
     }
 
-    // Sesuaikan orientasi foto berdasarkan EXIF.
     final image = img.bakeOrientation(decodedImage);
 
     final imageWidth = image.width.toDouble();
@@ -893,7 +894,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       throw StateError('Ukuran preview tidak valid.');
     }
 
-    // Hitung area preview dengan BoxFit.cover.
     final scale = math.max(
       viewport.width / preview.width,
       viewport.height / preview.height,
@@ -903,19 +903,13 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
     final renderedHeight = preview.height * scale;
 
     final offsetX = (renderedWidth - viewport.width) / 2;
-
     final offsetY = (renderedHeight - viewport.height) / 2;
 
-    // Ubah koordinat layar menjadi koordinat relatif preview.
     double normalizedLeft = (frame.left + offsetX) / renderedWidth;
-
     double normalizedRight = (frame.right + offsetX) / renderedWidth;
-
     final normalizedTop = (frame.top + offsetY) / renderedHeight;
-
     final normalizedBottom = (frame.bottom + offsetY) / renderedHeight;
 
-    // Penyesuaian jika menggunakan kamera depan.
     if (mirrored) {
       final previousLeft = normalizedLeft;
 
@@ -923,7 +917,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       normalizedRight = 1.0 - previousLeft;
     }
 
-    // Sesuaikan perbedaan rasio preview dan foto.
     final previewRatio = preview.width / preview.height;
     final imageRatio = imageWidth / imageHeight;
 
@@ -935,15 +928,12 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
 
     if (imageRatio > previewRatio) {
       visibleWidth = imageHeight * previewRatio;
-
       imageOffsetX = (imageWidth - visibleWidth) / 2;
     } else if (imageRatio < previewRatio) {
       visibleHeight = imageWidth / previewRatio;
-
       imageOffsetY = (imageHeight - visibleHeight) / 2;
     }
 
-    // Konversi koordinat menjadi piksel foto.
     final cropLeft = (imageOffsetX + normalizedLeft * visibleWidth)
         .ceil()
         .clamp(0, image.width - 1)
@@ -971,7 +961,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       throw StateError('Area bingkai tidak valid.');
     }
 
-    // Potong gambar hanya pada area bingkai.
     final croppedImage = img.copyCrop(
       image,
       x: cropLeft,
@@ -980,7 +969,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       height: cropHeight,
     );
 
-    // Simpan hasil crop sebagai file sementara.
     final croppedFile = File(
       '${photo.path}_scan_crop.jpg',
     );
@@ -1005,7 +993,8 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
   }
 
   // ========================================
-  // OCR / PINDAI TEKS
+  // OCR / PINDAI TEKS -> FLASK API
+  // (YOLOv8n + TrOCR-small)
   // ========================================
 
   Future<void> _capture() async {
@@ -1036,13 +1025,11 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
 
     final viewport = renderObject.size;
 
-    // Preview menggunakan orientasi portrait.
     final preview = Size(
       previewSize.height,
       previewSize.width,
     );
 
-    // Simpan posisi bingkai saat tombol scan ditekan.
     final frame = Rect.fromLTRB(
       _left * viewport.width,
       _top * viewport.height,
@@ -1055,15 +1042,10 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       _error = null;
     });
 
-    final recognizer = TextRecognizer(
-      script: TextRecognitionScript.latin,
-    );
-
     File? croppedFile;
     XFile? photo;
 
     try {
-      // Tunggu inisialisasi dan operasi zoom selesai.
       final initialization = _initializationFuture;
 
       if (initialization != null) {
@@ -1078,10 +1060,8 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
 
       if (!mounted || _closing) return;
 
-      // Ambil foto.
       photo = await controller.takePicture();
 
-      // Crop foto sesuai area bingkai.
       croppedFile = await _cropScanFrame(
         photo,
         frame,
@@ -1090,12 +1070,16 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
         controller.description.lensDirection == CameraLensDirection.front,
       );
 
-      // OCR hanya membaca gambar hasil crop.
-      final result = await recognizer.processImage(
-        InputImage.fromFilePath(croppedFile.path),
+      // Kirim gambar hasil crop ke server Flask (YOLOv8n + TrOCR-small).
+      final result = await OcrPdfService.scanImagePath(
+        croppedFile.path,
+        sourceLang: 'en',
+        targetLang: 'id',
+        translate: false,
+        mode: 'photo',
       );
 
-      final scannedText = result.text.trim();
+      final scannedText = result.fullText.trim();
 
       if (!mounted || _closing) return;
 
@@ -1107,6 +1091,12 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
       } else {
         await _close(scannedText);
       }
+    } on TranslationException catch (e) {
+      if (mounted && !_closing) {
+        setState(() {
+          _error = e.message;
+        });
+      }
     } catch (_) {
       if (mounted && !_closing) {
         setState(() {
@@ -1114,11 +1104,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
         });
       }
     } finally {
-      try {
-        await recognizer.close();
-      } catch (_) {}
-
-      // Hapus gambar sementara hasil crop.
       if (croppedFile != null) {
         try {
           if (await croppedFile.exists()) {
@@ -1127,7 +1112,6 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
         } catch (_) {}
       }
 
-      // Hapus foto asli sementara.
       if (photo != null) {
         try {
           final originalFile = File(photo.path);
@@ -1522,18 +1506,13 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
         backgroundColor: navy,
         body: Stack(
           children: [
-            // PREVIEW KAMERA
             Positioned.fill(
               child: SizedBox.expand(
                 key: _previewKey,
                 child: _buildPreview(),
               ),
             ),
-
-            // BINGKAI SCAN
             if (_ready) _buildAdjustableFrame(),
-
-            // HEADER DAN KONTROL
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -1545,9 +1524,7 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
                 child: Column(
                   children: [
                     _buildHeader(),
-
                     const Spacer(),
-
                     if (_error != null) ...[
                       Container(
                         width: double.infinity,
@@ -1567,13 +1544,8 @@ class _S04BCameraCaptureState extends State<S04BCameraCapture> {
                       ),
                       const SizedBox(height: 18),
                     ],
-
-                    // MINI ZOOM GLASS
                     _buildZoomControl(),
-
                     const SizedBox(height: 17),
-
-                    // TOMBOL PINDAI
                     _buildCaptureButton(),
                   ],
                 ),

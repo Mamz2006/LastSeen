@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
 import '../nav.dart';
-import '../theme/theme_extensions.dart';
-import '../services/settings_store.dart';
 import '../services/learning_store.dart';
+import '../services/settings_store.dart';
+import '../services/translation_service.dart';
+import '../theme/theme_extensions.dart';
 import '../widgets/app_widgets.dart';
 import 's06_import_document.dart';
 import 's09_quiz_setup.dart';
@@ -16,20 +17,6 @@ import 's09_quiz_setup.dart';
 // LASTSEEN - TRANSLATE HOME
 //
 // Light Mode & Dark Mode
-//
-// Perbaikan:
-// - Arah bahasa English ke Indonesia.
-// - Salin hasil terjemahan.
-// - Hapus satu riwayat terjemahan.
-// - Hapus seluruh riwayat terjemahan.
-// - Konfirmasi penghapusan riwayat.
-// - Pengelolaan lifecycle audio.
-// - Tidak menggunakan data dummy.
-//
-// Integrasi model dilakukan melalui
-// parameter translator.
-//
-// Desain utama tetap dipertahankan.
 // ==========================================
 
 typedef TranslateText = Future<String> Function(
@@ -39,9 +26,7 @@ typedef TranslateText = Future<String> Function(
 );
 
 class S02TranslateHome extends StatefulWidget {
-  // Hubungkan fungsi model asli melalui parameter ini.
   final TranslateText? translator;
-
   final String? initialText;
 
   const S02TranslateHome({super.key, this.initialText, this.translator});
@@ -63,22 +48,15 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   // ==========================================
 
   late final TextEditingController _textController;
-
   final FlutterTts _tts = FlutterTts();
 
   // ==========================================
-  // ARAH BAHASA
-  //
-  // Mengikuti cakupan penerjemahan SRS:
-  // English -> Indonesia.
+  // ARAH BAHASA (English -> Indonesia)
   // ==========================================
 
   static const String _sourceLanguage = 'English';
-
   static const String _targetLanguage = 'Indonesia';
-
   static const String _sourceCode = 'en';
-
   static const String _targetCode = 'id';
 
   // ==========================================
@@ -86,42 +64,24 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   // ==========================================
 
   bool _translating = false;
-
   bool _translated = false;
-
   bool _audioLoading = false;
-
   bool _audioPlaying = false;
-
   bool _saved = false;
-
   bool _saving = false;
-
   bool _visible = true;
-
   bool _foreground = true;
-
   bool _historyOpen = false;
 
   String? _error;
-
   String _result = '';
 
   int _request = 0;
-
   int _speech = 0;
-
   int _savedCheck = 0;
 
   // ==========================================
   // RIWAYAT TERJEMAHAN
-  //
-  // Maksimal 50 hasil terjemahan asli.
-  //
-  // Untuk tahap frontend, riwayat masih
-  // disimpan selama sesi halaman berlangsung.
-  //
-  // Tidak memasukkan data dummy.
   // ==========================================
 
   final List<_TranslationEntry> _history = [];
@@ -135,9 +95,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     super.initState();
 
     _textController = TextEditingController(text: widget.initialText);
-
     LearningStore.changes.addListener(_refreshSaved);
-
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -145,7 +103,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    _visible = TickerMode.of(context);
+    _visible = TickerMode.valuesOf(context).enabled;
 
     if (!_visible) {
       unawaited(_stopAudio());
@@ -164,17 +122,13 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   @override
   void dispose() {
     LearningStore.changes.removeListener(_refreshSaved);
-
     WidgetsBinding.instance.removeObserver(this);
 
     _request++;
-
     _speech++;
-
     _savedCheck++;
 
     unawaited(_tts.stop().then<void>((_) {}, onError: (Object _) {}));
-
     _textController.dispose();
 
     super.dispose();
@@ -182,44 +136,24 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // RESET HASIL TERJEMAHAN
-  //
-  // Digunakan ketika:
-  // - Pengguna mengubah teks.
-  // - Pengguna menempelkan teks.
-  // - Pengguna menghapus teks.
-  // - Pengguna membuka riwayat.
-  // - Memulai terjemahan baru.
-  //
-  // Request lama tidak diperbolehkan
-  // memperbarui hasil terjemahan baru.
   // ==========================================
 
   void _invalidate() {
     _request++;
-
     _savedCheck++;
-
     unawaited(_stopAudio());
 
     setState(() {
       _translated = false;
-
       _translating = false;
-
       _saved = false;
-
       _result = '';
-
       _error = null;
     });
   }
 
   // ==========================================
-  // TRANSLATE
-  //
-  // Menggunakan callback penerjemah asli.
-  //
-  // Tidak menghasilkan terjemahan dummy.
+  // TRANSLATE -> FLASK MARIANMT (/translate)
   // ==========================================
 
   Future<void> _translate() async {
@@ -229,31 +163,20 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
     _invalidate();
 
-    // ========================================
-    // VALIDASI INPUT
-    // ========================================
-
     if (input.isEmpty) {
       setState(() {
         _error = 'Tulis atau tempel teks terlebih dahulu.';
       });
-
       return;
     }
 
-    // ========================================
-    // VALIDASI MODEL
-    // ========================================
-
-    final translator = widget.translator;
-
-    if (translator == null) {
-      setState(() {
-        _error = 'Model penerjemahan belum terhubung.';
-      });
-
-      return;
-    }
+    final TranslateText translator =
+        widget.translator ??
+        (text, sourceCode, targetCode) => TranslationService.translate(
+          text,
+          sourceLang: sourceCode,
+          targetLang: targetCode,
+        );
 
     final request = ++_request;
 
@@ -262,26 +185,15 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     });
 
     try {
-      // ======================================
-      // HAPTIC FEEDBACK
-      // ======================================
-
       if (SettingsStore.notifier.value.hapticFeedback) {
         try {
           await HapticFeedback.selectionClick();
-        } catch (_) {
-          // Kegagalan haptic tidak boleh
-          // menggagalkan proses terjemahan.
-        }
+        } catch (_) {}
       }
 
       if (!mounted || request != _request) {
         return;
       }
-
-      // ======================================
-      // PROSES TERJEMAHAN ASLI
-      // ======================================
 
       final result = (await translator(input, _sourceCode, _targetCode)).trim();
 
@@ -295,12 +207,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
       setState(() {
         _result = result;
-
         _translated = true;
-
-        // ====================================
-        // MENCEGAH DUPLIKASI RIWAYAT
-        // ====================================
 
         _history.removeWhere(
           (entry) => entry.original == input && entry.translation == result,
@@ -308,33 +215,26 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
         _history.insert(0, _TranslationEntry(input, result));
 
-        // ====================================
-        // BATAS RIWAYAT SESI
-        // ====================================
-
         if (_history.length > 50) {
           _history.removeLast();
         }
       });
 
-      // ======================================
-      // PERIKSA STATUS KOSAKATA
-      // ======================================
-
       await _refreshSaved();
-
-      // ======================================
-      // AUTOPLAY AUDIO
-      //
-      // Hanya berjalan jika halaman masih
-      // aktif dan aplikasi berada di foreground.
-      // ======================================
 
       if (mounted &&
           request == _request &&
           _canPlayAudio &&
           SettingsStore.notifier.value.autoPlayAudio) {
         unawaited(_toggleAudio());
+      }
+    } on TranslationException catch (error) {
+      debugPrint('Gagal menerjemahkan teks: $error');
+
+      if (mounted && request == _request) {
+        setState(() {
+          _error = error.message;
+        });
       }
     } catch (error) {
       debugPrint('Gagal menerjemahkan teks: $error');
@@ -355,12 +255,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // VALIDASI KONDISI AUDIO
-  //
-  // Audio hanya berjalan ketika:
-  // - Widget masih aktif.
-  // - Tab Translate sedang terlihat.
-  // - Aplikasi berada di foreground.
-  // - Halaman tidak tertutup route lain.
   // ==========================================
 
   bool get _canPlayAudio {
@@ -385,7 +279,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     if (mounted && (_audioLoading || _audioPlaying)) {
       setState(() {
         _audioLoading = false;
-
         _audioPlaying = false;
       });
     }
@@ -399,20 +292,11 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // TEXT TO SPEECH
-  //
-  // Menggunakan pelafalan Bahasa Indonesia.
-  //
-  // Setiap proses asynchronous diperiksa
-  // agar sesi audio lama tidak mengganggu
-  // sesi audio yang lebih baru.
-  //
-  // Kecepatan mengikuti SettingsStore.
   // ==========================================
 
   Future<void> _toggleAudio() async {
     if (_audioPlaying || _audioLoading) {
       await _stopAudio();
-
       return;
     }
 
@@ -421,7 +305,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     }
 
     final text = _result.trim();
-
     if (text.isEmpty) return;
 
     final speech = ++_speech;
@@ -432,54 +315,32 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
     try {
       await _tts.stop();
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       final available = await _tts.isLanguageAvailable('id-ID');
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       if (available != true) {
         throw StateError('Bahasa suara belum tersedia.');
       }
 
       await _tts.setLanguage('id-ID');
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       await _tts.setSpeechRate(SettingsStore.notifier.value.ttsSpeechRate);
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       await _tts.setVolume(1.0);
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       await _tts.setPitch(1.0);
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       await _tts.awaitSpeakCompletion(true);
-
-      if (!_isSpeechActive(speech)) {
-        return;
-      }
+      if (!_isSpeechActive(speech)) return;
 
       setState(() {
         _audioLoading = false;
-
         _audioPlaying = true;
       });
 
@@ -494,7 +355,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       if (mounted && speech == _speech) {
         setState(() {
           _audioLoading = false;
-
           _audioPlaying = false;
         });
       }
@@ -523,9 +383,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // PERIKSA KOSAKATA TERSIMPAN
-  //
-  // Menggunakan LearningStore sebagai
-  // sumber data kosakata.
   // ==========================================
 
   Future<void> _refreshSaved() async {
@@ -534,9 +391,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     }
 
     final generation = ++_savedCheck;
-
     final word = _textController.text.trim();
-
     final meaning = _result;
 
     try {
@@ -555,9 +410,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       });
     } catch (error) {
       debugPrint('Gagal memeriksa kosakata: $error');
-
-      // LearningStore tetap melakukan
-      // pemeriksaan duplikasi saat menyimpan.
     }
   }
 
@@ -571,7 +423,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     }
 
     final word = _textController.text.trim();
-
     final meaning = _result.trim();
 
     if (word.isEmpty || meaning.isEmpty) {
@@ -629,42 +480,26 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // SALIN HASIL TERJEMAHAN
-  //
-  // Menyalin hasil asli ke clipboard.
-  //
-  // Tidak menyalin pesan error maupun
-  // placeholder.
   // ==========================================
 
   Future<void> _copyResult() async {
     if (!_translated) return;
 
     final text = _result.trim();
-
     if (text.isEmpty) return;
 
     await _copyTranslation(text);
   }
-
-  // ==========================================
-  // SALIN TEKS TERJEMAHAN
-  //
-  // Digunakan oleh hasil terjemahan
-  // dan daftar riwayat.
-  // ==========================================
 
   Future<void> _copyTranslation(String text) async {
     if (text.trim().isEmpty) return;
 
     try {
       await Clipboard.setData(ClipboardData(text: text));
-
       if (!mounted) return;
-
       _message('Terjemahan berhasil disalin.');
     } catch (error) {
       debugPrint('Gagal menyalin terjemahan: $error');
-
       _message('Terjemahan gagal disalin.');
     }
   }
@@ -676,35 +511,24 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   Future<void> _pasteText() async {
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
-
       if (!mounted) return;
 
       final pastedText = data?.text;
-
       if (pastedText == null || pastedText.trim().isEmpty) {
         _message('Tidak ada teks di clipboard.');
-
         return;
       }
 
       _textController.text = pastedText;
-
       _invalidate();
     } catch (error) {
       debugPrint('Gagal menempelkan teks: $error');
-
       _message('Teks gagal ditempel.');
     }
   }
 
   // ==========================================
   // KONFIRMASI HAPUS RIWAYAT
-  //
-  // Digunakan untuk menghapus satu riwayat
-  // atau seluruh riwayat terjemahan sesi.
-  //
-  // Tidak menghapus kosakata Library.
-  // Tidak menghapus dokumen PDF.
   // ==========================================
 
   Future<bool> _confirmDeleteHistory(
@@ -751,7 +575,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               },
               child: Text('Batal', style: TextStyle(color: dialogColors.muted)),
             ),
-
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context, true);
@@ -789,11 +612,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       _history.remove(entry);
     });
 
-    // Memperbarui tampilan bottom sheet
-    // tanpa harus menutup dan membukanya lagi.
-
     updateSheet(() {});
-
     _message('Riwayat berhasil dihapus.');
   }
 
@@ -818,7 +637,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     });
 
     updateSheet(() {});
-
     _message('Seluruh riwayat berhasil dihapus.');
   }
 
@@ -842,11 +660,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 26),
-
                       _buildHeader(),
-
                       const SizedBox(height: 32),
-
                       Text(
                         'Mau terjemahin apa hari ini?',
                         style: TextStyle(
@@ -857,29 +672,19 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-
                       const SizedBox(height: 22),
-
-                      // PILIHAN BAHASA
                       _buildLanguageSelector(),
-
                       const SizedBox(height: 20),
-
-                      // INPUT TERJEMAHAN
                       _buildTranslationInput(),
-
                       if (_translating) ...[
                         const SizedBox(height: 14),
-
                         const StateBanner(
                           kind: StateKind.loading,
                           text: 'Memproses terjemahan...',
                         ),
                       ],
-
                       if (_error != null) ...[
                         const SizedBox(height: 14),
-
                         StateBanner(
                           kind: StateKind.error,
                           text: _error!,
@@ -890,36 +695,20 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                           },
                         ),
                       ],
-
                       if (_translated) ...[
                         const SizedBox(height: 16),
-
                         _buildTranslationResult(),
                       ],
-
                       const SizedBox(height: 20),
-
-                      // KARTU SCAN DAN PDF
                       _buildQuickActions(),
-
                       const SizedBox(height: 25),
-
-                      // RIWAYAT
                       _buildRecentSection(),
-
                       const SizedBox(height: 26),
                     ],
                   ),
                 ),
               ),
             ),
-
-            // ==================================
-            // PERBAIKAN BOTTOM NAVIGATION GANDA
-            // ==================================
-            // Jika berada dalam MainTabShell,
-            // halaman Translate tidak membuat
-            // navigasi bawah tambahan.
             if (!MainTabShell.isEmbedded(context)) _buildBottomNavigation(),
           ],
         ),
@@ -943,9 +732,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             fit: BoxFit.cover,
           ),
         ),
-
         const SizedBox(width: 13),
-
         Text(
           'LastSeen',
           style: TextStyle(
@@ -959,13 +746,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   }
 
   // ==========================================
-  // PILIHAN BAHASA TANPA IKON TUKAR
-  //
-  // English -> Indonesia.
-  //
-  // Desain kartu tetap dipertahankan.
-  // Bahasa tidak dapat ditukar karena
-  // mengikuti cakupan penerjemahan SRS.
+  // PILIHAN BAHASA
   // ==========================================
 
   Widget _buildLanguageSelector() {
@@ -975,19 +756,13 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
         Expanded(
           child: _languageCard(label: 'Dari', language: _sourceLanguage),
         ),
-
         const SizedBox(width: 12),
-
         Expanded(
           child: _languageCard(label: 'Ke', language: _targetLanguage),
         ),
       ],
     );
   }
-
-  // ==========================================
-  // KARTU BAHASA RESPONSIF
-  // ==========================================
 
   Widget _languageCard({required String label, required String language}) {
     return Semantics(
@@ -1006,9 +781,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(label, style: TextStyle(fontSize: 12, color: colors.muted)),
-
             const SizedBox(height: 6),
-
             Row(
               mainAxisSize: MainAxisSize.max,
               children: [
@@ -1024,13 +797,9 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                     ),
                   ),
                 ),
-
                 const SizedBox(width: 4),
-
                 Tooltip(
-                  message:
-                      'Arah bahasa tetap English '
-                      'ke Indonesia',
+                  message: 'Arah bahasa tetap English ke Indonesia',
                   child: Icon(
                     Icons.lock_outline_rounded,
                     size: 18,
@@ -1082,9 +851,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               _invalidate();
             },
           ),
-
           const SizedBox(height: 15),
-
           Row(
             children: [
               _circleButton(
@@ -1092,21 +859,16 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 tooltip: 'Tempel teks',
                 onTap: _pasteText,
               ),
-
               const SizedBox(width: 9),
-
               _circleButton(
                 icon: Icons.close_rounded,
                 tooltip: 'Hapus teks',
                 onTap: () {
                   _textController.clear();
-
                   _invalidate();
                 },
               ),
-
               const SizedBox(width: 10),
-
               Expanded(
                 child: SizedBox(
                   height: 48,
@@ -1152,10 +914,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     );
   }
 
-  // ==========================================
-  // TOMBOL BULAT
-  // ==========================================
-
   Widget _circleButton({
     required IconData icon,
     required String tooltip,
@@ -1181,9 +939,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // HASIL TERJEMAHAN
-  //
-  // Penambahan tombol salin tanpa mengubah
-  // desain kartu hasil terjemahan.
   // ==========================================
 
   Widget _buildTranslationResult() {
@@ -1205,9 +960,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               fontWeight: FontWeight.w600,
             ),
           ),
-
           const SizedBox(height: 8),
-
           SelectableText(
             _result,
             style: TextStyle(
@@ -1217,12 +970,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               height: 1.4,
             ),
           ),
-
           const SizedBox(height: 15),
-
-          // LayoutBuilder menjaga agar tombol
-          // tidak mengalami overflow pada
-          // perangkat dengan layar kecil.
           LayoutBuilder(
             builder: (context, constraints) {
               final audioButton = IconButton.filled(
@@ -1254,10 +1002,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 ),
               );
 
-              // ==============================
-              // TOMBOL SALIN HASIL
-              // ==============================
-
               final copyButton = IconButton.filledTonal(
                 tooltip: 'Salin terjemahan',
                 onPressed: _copyResult,
@@ -1267,17 +1011,12 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               final quizButton = TextButton.icon(
                 onPressed: () {
                   unawaited(_stopAudio());
-
                   pushScreen(context, const S09QuizSetup());
                 },
                 icon: const Icon(Icons.quiz_outlined, size: 19),
                 label: const Text('Coba Quiz'),
                 style: TextButton.styleFrom(foregroundColor: colors.primary),
               );
-
-              // ==============================
-              // LAYAR KECIL
-              // ==============================
 
               if (constraints.maxWidth < 310) {
                 return Wrap(
@@ -1288,24 +1027,14 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 );
               }
 
-              // ==============================
-              // LAYAR NORMAL
-              // ==============================
-
               return Row(
                 children: [
                   audioButton,
-
                   const SizedBox(width: 10),
-
                   saveButton,
-
                   const SizedBox(width: 10),
-
                   copyButton,
-
                   const Spacer(),
-
                   Flexible(
                     child: FittedBox(fit: BoxFit.scaleDown, child: quizButton),
                   ),
@@ -1333,14 +1062,11 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             dark: true,
             onTap: () {
               unawaited(_stopAudio());
-
               openTab(context, 1);
             },
           ),
         ),
-
         const SizedBox(width: 14),
-
         Expanded(
           child: _quickActionCard(
             title: 'PDF',
@@ -1349,7 +1075,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             dark: false,
             onTap: () {
               unawaited(_stopAudio());
-
               pushScreen(context, const S06ImportDocument());
             },
           ),
@@ -1390,9 +1115,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                   size: 24,
                 ),
               ),
-
               const Spacer(),
-
               Text(
                 title,
                 style: TextStyle(
@@ -1401,9 +1124,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                   fontWeight: FontWeight.w700,
                 ),
               ),
-
               const SizedBox(height: 3),
-
               Text(
                 subtitle,
                 maxLines: 1,
@@ -1422,11 +1143,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
 
   // ==========================================
   // RIWAYAT TERAKHIR
-  //
-  // Menampilkan dua hasil terjemahan terbaru.
-  //
-  // Pengelolaan riwayat lengkap melalui
-  // tombol Lihat semua.
   // ==========================================
 
   Widget _buildRecentSection() {
@@ -1443,9 +1159,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                 fontWeight: FontWeight.w700,
               ),
             ),
-
             const Spacer(),
-
             TextButton(
               onPressed: _showHistory,
               child: Text(
@@ -1455,9 +1169,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             ),
           ],
         ),
-
         const SizedBox(height: 5),
-
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
@@ -1485,36 +1197,21 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
     );
   }
 
-  // ==========================================
-  // MEMBUKA HASIL RIWAYAT
-  //
-  // Memuat kembali teks dan hasil asli
-  // tanpa menerjemahkan ulang.
-  // ==========================================
-
   void _openHistoryEntry(_TranslationEntry entry, {VoidCallback? close}) {
     _invalidate();
-
     _textController.text = entry.original;
 
     setState(() {
       _result = entry.translation;
-
       _translated = true;
     });
 
     unawaited(_refreshSaved());
-
     close?.call();
   }
 
-  // ==========================================
-  // ITEM RIWAYAT
-  // ==========================================
-
   Widget _recentItem(_TranslationEntry entry, {VoidCallback? close}) {
     final original = entry.original;
-
     final translation = entry.translation;
 
     return InkWell(
@@ -1536,9 +1233,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                   fontWeight: FontWeight.w600,
                 ),
               ),
-
               const SizedBox(height: 4),
-
               Text(
                 translation,
                 style: TextStyle(color: colors.muted, fontSize: 14),
@@ -1549,14 +1244,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       ),
     );
   }
-
-  // ==========================================
-  // ITEM RIWAYAT LENGKAP
-  //
-  // Tombol salin dan hapus hanya ditampilkan
-  // pada halaman Lihat semua agar tampilan
-  // utama tidak menjadi terlalu ramai.
-  // ==========================================
 
   Widget _buildHistoryItem(
     _TranslationEntry entry,
@@ -1583,10 +1270,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               },
             ),
           ),
-
           const SizedBox(width: 6),
-
-          // SALIN RIWAYAT TERJEMAHAN
           IconButton(
             tooltip: 'Salin terjemahan',
             onPressed: () {
@@ -1598,8 +1282,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               size: 20,
             ),
           ),
-
-          // HAPUS SATU RIWAYAT
           IconButton(
             tooltip: 'Hapus riwayat',
             onPressed: () {
@@ -1615,20 +1297,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       ),
     );
   }
-
-  // ==========================================
-  // RIWAYAT SESI
-  //
-  // Penambahan:
-  // - Salin hasil riwayat.
-  // - Hapus satu riwayat.
-  // - Hapus semua riwayat.
-  // - Konfirmasi penghapusan.
-  // - Empty state.
-  //
-  // StatefulBuilder digunakan agar perubahan
-  // riwayat langsung terlihat di bottom sheet.
-  // ==========================================
 
   Future<void> _showHistory() async {
     if (_historyOpen) return;
@@ -1661,10 +1329,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                     shrinkWrap: true,
                     padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
                     children: [
-                      // ========================
-                      // HEADER RIWAYAT
-                      // ========================
-
                       Row(
                         children: [
                           Expanded(
@@ -1677,7 +1341,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                               ),
                             ),
                           ),
-
                           IconButton(
                             tooltip: 'Tutup',
                             onPressed: () {
@@ -1690,23 +1353,15 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                           ),
                         ],
                       ),
-
                       const SizedBox(height: 6),
-
                       Text(
-                        '${_history.length} '
-                        'riwayat pada sesi ini',
+                        '${_history.length} riwayat pada sesi ini',
                         style: TextStyle(
                           color: sheetColors.muted,
                           fontSize: 12,
                         ),
                       ),
-
                       const SizedBox(height: 12),
-
-                      // ========================
-                      // HAPUS SEMUA RIWAYAT
-                      // ========================
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton.icon(
@@ -1726,26 +1381,15 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                           ),
                         ),
                       ),
-
                       const SizedBox(height: 10),
-
-                      // ========================
-                      // EMPTY STATE
-                      // ========================
                       if (_history.isEmpty)
                         _buildHistoryEmpty(sheetColors)
                       else
-                        // ======================
-                        // DAFTAR RIWAYAT
-                        // ======================
                         for (final entry in _history) ...[
                           _buildHistoryItem(entry, sheetContext, updateSheet),
-
                           const SizedBox(height: 10),
                         ],
-
                       const SizedBox(height: 10),
-
                       Text(
                         'Riwayat pada halaman ini '
                         'tersimpan selama sesi '
@@ -1767,18 +1411,11 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       );
     } catch (error) {
       debugPrint('Gagal membuka riwayat: $error');
-
       _message('Riwayat tidak dapat dibuka.');
     } finally {
       _historyOpen = false;
     }
   }
-
-  // ==========================================
-  // EMPTY STATE RIWAYAT
-  //
-  // Tidak menggunakan data dummy.
-  // ==========================================
 
   Widget _buildHistoryEmpty(AppThemeColors sheetColors) {
     return Padding(
@@ -1798,9 +1435,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               size: 35,
             ),
           ),
-
           const SizedBox(height: 16),
-
           Text(
             'Belum ada riwayat',
             textAlign: TextAlign.center,
@@ -1810,9 +1445,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
               fontWeight: FontWeight.w700,
             ),
           ),
-
           const SizedBox(height: 7),
-
           Text(
             'Hasil terjemahan yang berhasil '
             'akan ditampilkan di sini.',
@@ -1827,13 +1460,6 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
       ),
     );
   }
-
-  // ==========================================
-  // BOTTOM NAVIGATION CADANGAN
-  // ==========================================
-  // Ini hanya digunakan apabila halaman
-  // Translate dibuka tanpa MainTabShell.
-  // ==========================================
 
   Widget _buildBottomNavigation() {
     const icons = [
@@ -1860,9 +1486,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
             child: InkWell(
               onTap: () {
                 if (selected) return;
-
                 unawaited(_stopAudio());
-
                 openTab(context, index);
               },
               borderRadius: BorderRadius.circular(15),
@@ -1882,9 +1506,7 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
                       size: 22,
                     ),
                   ),
-
                   const SizedBox(height: 5),
-
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
@@ -1908,20 +1530,8 @@ class _S02TranslateHomeState extends State<S02TranslateHome>
   }
 }
 
-// ==========================================
-// TRANSLATION HISTORY ENTRY
-//
-// Model riwayat internal halaman Translate.
-//
-// Bahasa sumber selalu English.
-// Bahasa tujuan selalu Indonesia.
-//
-// Hanya menyimpan hasil terjemahan asli.
-// ==========================================
-
 class _TranslationEntry {
   final String original;
-
   final String translation;
 
   const _TranslationEntry(this.original, this.translation);
