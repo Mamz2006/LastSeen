@@ -63,7 +63,7 @@ class OfflineLanguagePack {
 }
 
 // ==============================================
-// APP SETTINGS MODEL
+// APP SETTINGS MODEL https://pristine-yanking-relearn.ngrok-free.dev LOKAL http://127.0.0.1:8000
 // ==============================================
 
 class AppSettings {

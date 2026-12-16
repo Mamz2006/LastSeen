@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'translation_service.dart';
@@ -174,6 +175,30 @@ class OcrPdfService {
 
   static String get _baseUrl => TranslationService.baseUrl;
 
+  // Diagnostik AR hanya aktif di debug build dengan --dart-define.
+  // Jangan aktifkan saat memindai dokumen yang bersifat pribadi.
+  static const bool _arTraceEnabled = bool.fromEnvironment('LASTSEEN_AR_TRACE');
+  static int _arTraceSequence = 0;
+
+  static void _traceArResult(OcrTranslateResult result) {
+    if (!kDebugMode || !_arTraceEnabled) return;
+
+    final sequence = ++_arTraceSequence;
+    debugPrint(
+      '[AR_TRACE #$sequence] mode=${result.mode} '
+      'lang=${result.sourceLang}->${result.targetLang} '
+      'image=${result.imageWidth}x${result.imageHeight} '
+      'blocks=${result.blocks.length} server_ms=${result.elapsedMs}',
+    );
+
+    for (var i = 0; i < result.blocks.length; i++) {
+      final block = result.blocks[i];
+      debugPrint(
+        '[AR_TRACE #$sequence block=$i] ${jsonEncode({'text': block.text, 'translation': block.translation, 'confidence': block.confidence.isFinite ? block.confidence : null})}',
+      );
+    }
+  }
+
   /// Kirim file gambar (dari path lokal) ke POST /ocr-translate
   static Future<OcrTranslateResult> scanImagePath(
     String filePath, {
@@ -232,9 +257,13 @@ class OcrPdfService {
       final dynamic decoded = bodyText.isNotEmpty ? jsonDecode(bodyText) : null;
 
       if (response.statusCode == 200 && decoded is Map) {
-        return OcrTranslateResult.fromJson(
+        final result = OcrTranslateResult.fromJson(
           Map<String, dynamic>.from(decoded),
         );
+        if (request.fields['mode'] == 'realtime') {
+          _traceArResult(result);
+        }
+        return result;
       }
 
       final detail = (decoded is Map && decoded['detail'] != null)
@@ -295,9 +324,7 @@ class OcrPdfService {
       final dynamic decoded = bodyText.isNotEmpty ? jsonDecode(bodyText) : null;
 
       if (response.statusCode == 200 && decoded is Map) {
-        return PdfTranslateResult.fromJson(
-          Map<String, dynamic>.from(decoded),
-        );
+        return PdfTranslateResult.fromJson(Map<String, dynamic>.from(decoded));
       }
 
       final detail = (decoded is Map && decoded['detail'] != null)

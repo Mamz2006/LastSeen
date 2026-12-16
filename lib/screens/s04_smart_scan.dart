@@ -79,6 +79,14 @@ class _S04SmartScanState extends State<S04SmartScan>
   int _arImageWidth = 0;
   int _arImageHeight = 0;
   String _arFullText = '';
+  final List<_ArTextTrack> _arTracks = [];
+
+  // Cache sesi AR, bukan penyimpanan permanen. Hasil server tidak dimodifikasi.
+  final Map<String, String> _arTranslationCache = {};
+  String? _arCacheServer;
+  static const int _arCacheLimit = 256;
+  static const int _arCoordinateScale = 1000;
+  static const bool _arTraceEnabled = bool.fromEnvironment('LASTSEEN_AR_TRACE');
 
   static const Duration _arInterval = Duration(milliseconds: 700);
 
@@ -101,6 +109,75 @@ class _S04SmartScanState extends State<S04SmartScan>
   static const double _frameHorizontal = 34.0;
   static const double _frameTop = 0.23;
   static const double _frameBottom = 0.22;
+
+  // ROI disimpan relatif terhadap area kerja kamera.
+  Rect? _focusRegion;
+  bool _adjustingFocus = false;
+  bool _showFocusHint = true;
+  int _focusRevision = 0;
+
+  void _invalidateFocus() {
+    _focusRevision++;
+    _arTracks.clear();
+    _arBlocks = const [];
+    _arFullText = '';
+    _arEmptyStreak = 0;
+  }
+
+  void _dismissFocusHint() {
+    if (!mounted || _disposing || !_showFocusHint) return;
+    setState(() => _showFocusHint = false);
+  }
+
+  void _beginFocusGesture() {
+    if (_busy || _suspended || _disposing) return;
+    setState(() {
+      _adjustingFocus = true;
+      _showFocusHint = false;
+      _invalidateFocus();
+    });
+  }
+
+  void _endFocusGesture() {
+    if (!mounted || _disposing || !_adjustingFocus) return;
+    setState(() {
+      _adjustingFocus = false;
+      _lastArSentAt = DateTime.now();
+    });
+  }
+
+  void _updateFocus(Rect current, Rect area, Offset delta, int dx, int dy) {
+    if (!_adjustingFocus || _busy || _suspended) return;
+    final minW = math.min(100.0, current.width);
+    final minH = math.min(52.0, current.height);
+    double l = current.left;
+    double r = current.right;
+    double t = current.top;
+    double b = current.bottom;
+    if (dx == 0 && dy == 0) {
+      l = (l + delta.dx)
+          .clamp(area.left, area.right - current.width)
+          .toDouble();
+      t = (t + delta.dy)
+          .clamp(area.top, area.bottom - current.height)
+          .toDouble();
+      r = l + current.width;
+      b = t + current.height;
+    } else {
+      if (dx < 0) l = (l + delta.dx).clamp(area.left, r - minW).toDouble();
+      if (dx > 0) r = (r + delta.dx).clamp(l + minW, area.right).toDouble();
+      if (dy < 0) t = (t + delta.dy).clamp(area.top, b - minH).toDouble();
+      if (dy > 0) b = (b + delta.dy).clamp(t + minH, area.bottom).toDouble();
+    }
+    setState(() {
+      _focusRegion = Rect.fromLTRB(
+        (l - area.left) / area.width,
+        (t - area.top) / area.height,
+        (r - area.left) / area.width,
+        (b - area.top) / area.height,
+      );
+    });
+  }
 
   // ========================================
   // BAHASA
@@ -343,9 +420,9 @@ class _S04SmartScanState extends State<S04SmartScan>
     setState(() {
       _arEnabled = next;
       if (!next) {
-        _arBlocks = const [];
-        _arFullText = '';
-        _arEmptyStreak = 0;
+        _invalidateFocus();
+        // AR Off/On juga menjadi cara meminta hasil baru bila cache salah.
+        _arTranslationCache.clear();
       }
     });
 
@@ -395,6 +472,7 @@ class _S04SmartScanState extends State<S04SmartScan>
   Future<void> _stopArStream(CameraController controller) async {
     _arGeneration++;
     _arProcessing = false;
+    _invalidateFocus();
 
     if (mounted && !_disposing && _arStreaming) {
       setState(() {
@@ -420,6 +498,9 @@ class _S04SmartScanState extends State<S04SmartScan>
     int generation,
   ) {
     if (!_arEnabled ||
+        _adjustingFocus ||
+        _zoomDragging ||
+        _zoomOperations.isNotEmpty ||
         _arProcessing ||
         _busy ||
         _suspended ||
@@ -459,14 +540,18 @@ class _S04SmartScanState extends State<S04SmartScan>
     final offsetX = (renderedWidth - viewport.width) / 2;
     final offsetY = (renderedHeight - viewport.height) / 2;
 
-    final normLeft =
-        ((frame.left + offsetX) / renderedWidth).clamp(0.0, 1.0).toDouble();
-    final normRight =
-        ((frame.right + offsetX) / renderedWidth).clamp(0.0, 1.0).toDouble();
-    final normTop =
-        ((frame.top + offsetY) / renderedHeight).clamp(0.0, 1.0).toDouble();
-    final normBottom =
-        ((frame.bottom + offsetY) / renderedHeight).clamp(0.0, 1.0).toDouble();
+    final normLeft = ((frame.left + offsetX) / renderedWidth)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final normRight = ((frame.right + offsetX) / renderedWidth)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final normTop = ((frame.top + offsetY) / renderedHeight)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final normBottom = ((frame.bottom + offsetY) / renderedHeight)
+        .clamp(0.0, 1.0)
+        .toDouble();
 
     if (normRight <= normLeft || normBottom <= normTop) return;
 
@@ -500,69 +585,263 @@ class _S04SmartScanState extends State<S04SmartScan>
       vPixelStride: isBgra ? 4 : (planes[2].bytesPerPixel ?? 1),
     );
 
-    unawaited(_processArFrame(payload, generation));
+    unawaited(_processArFrame(payload, generation, _focusRevision));
   }
 
-  Future<void> _processArFrame(_ArFramePayload payload, int generation) async {
+  bool _isArFrameCurrent(int generation, int focusRevision) =>
+      mounted &&
+      !_disposing &&
+      _arEnabled &&
+      !_busy &&
+      !_suspended &&
+      !_adjustingFocus &&
+      !_zoomDragging &&
+      _zoomOperations.isEmpty &&
+      generation == _arGeneration &&
+      focusRevision == _focusRevision;
+
+  Future<void> _processArFrame(
+    _ArFramePayload payload,
+    int generation,
+    int focusRevision,
+  ) async {
     try {
       final jpegBytes = await compute(_encodeArFrameCrop, payload);
-      if (!mounted ||
-          _disposing ||
-          !_arEnabled ||
-          _busy ||
-          _suspended ||
-          generation != _arGeneration ||
+      if (!_isArFrameCurrent(generation, focusRevision) ||
           jpegBytes == null ||
           jpegBytes.isEmpty) {
         return;
       }
 
+      final server = TranslationService.baseUrl;
+      if (_arCacheServer != server) {
+        _arCacheServer = server;
+        _arTranslationCache.clear();
+      }
+
+      // OCR saja. MarianMT dipanggil terpisah hanya untuk teks stabil baru.
       final result = await OcrPdfService.scanImageBytes(
         jpegBytes,
         filename: 'ar_frame.jpg',
         sourceLang: 'en',
         targetLang: 'id',
-        translate: true,
+        translate: false,
         mode: 'realtime',
       );
 
-      if (!mounted ||
-          _disposing ||
-          !_arEnabled ||
-          _busy ||
-          _suspended ||
-          generation != _arGeneration) {
+      if (!_isArFrameCurrent(generation, focusRevision) ||
+          server != TranslationService.baseUrl)
+        return;
+
+      if (result.imageWidth <= 0 || result.imageHeight <= 0) {
+        _recordArMiss();
         return;
       }
 
-      final validBlocks = result.blocks
-          .where((b) => b.translation.trim().isNotEmpty)
-          .toList(growable: false);
+      // Koordinat dinormalisasi agar perubahan dimensi respons tidak
+      // membuat semua track dianggap sebagai objek baru.
+      final validBlocks = <OcrBlock>[];
+      for (final block in result.blocks) {
+        final box = block.bbox;
+        if (block.text.trim().isEmpty ||
+            !box.left.isFinite ||
+            !box.top.isFinite ||
+            !box.width.isFinite ||
+            !box.height.isFinite ||
+            box.width <= 0 ||
+            box.height <= 0)
+          continue;
+        final rect = Rect.fromLTWH(
+          box.left * _arCoordinateScale / result.imageWidth,
+          box.top * _arCoordinateScale / result.imageHeight,
+          box.width * _arCoordinateScale / result.imageWidth,
+          box.height * _arCoordinateScale / result.imageHeight,
+        ).intersect(const Rect.fromLTWH(0, 0, 1000, 1000));
+        if (!rect.isFinite || rect.isEmpty) continue;
+        validBlocks.add(
+          OcrBlock(
+            text: block.text,
+            translation: '',
+            confidence: block.confidence,
+            bbox: OcrBbox(
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+            ),
+          ),
+        );
+      }
 
-      if (validBlocks.isNotEmpty) {
-        _arEmptyStreak = 0;
-        setState(() {
-          _arBlocks = validBlocks;
-          _arImageWidth = result.imageWidth;
-          _arImageHeight = result.imageHeight;
-          _arFullText = result.fullText;
-        });
-      } else {
-        // Anti-flicker: bersihkan overlay jika 2 frame berturut-turut kosong
-        _arEmptyStreak++;
-        if (_arEmptyStreak >= 2 && _arBlocks.isNotEmpty) {
-          setState(() {
-            _arBlocks = const [];
-            _arFullText = '';
-          });
+      setState(() {
+        _arImageWidth = _arCoordinateScale;
+        _arImageHeight = _arCoordinateScale;
+        _arEmptyStreak = validBlocks.isEmpty ? _arEmptyStreak + 1 : 0;
+        _updateArTracks(validBlocks);
+        _publishArTracks();
+      });
+
+      // Semua blok stabil tetap tersedia di panel; hanya label yang dibatasi.
+      final missing = <String, String>{};
+      for (final track in _arTracks) {
+        final block = track.displayBlock;
+        if (block == null || track.misses != 0) continue;
+        final key = _arCacheKey(block.text);
+        if (key.isNotEmpty && !_arTranslationCache.containsKey(key)) {
+          missing[key] = block.text.trim();
         }
+      }
+      if (missing.isEmpty) {
+        if (kDebugMode && _arTraceEnabled) {
+          debugPrint(
+            '[AR_STABLE] no translation request; '
+            'stable=${_arBlocks.length} cache=${_arTranslationCache.length}',
+          );
+        }
+        return;
+      }
+
+      // Kegagalan penerjemahan tidak membuang track OCR yang sudah stabil.
+      try {
+        final keys = missing.keys.toList(growable: false);
+        if (kDebugMode && _arTraceEnabled) {
+          debugPrint('[AR_STABLE] translate batch: ${keys.length} new text(s)');
+        }
+        final translated = await TranslationService.translateBatch(
+          missing.values.toList(growable: false),
+          sourceLang: 'en',
+          targetLang: 'id',
+        );
+        if (!_isArFrameCurrent(generation, focusRevision) ||
+            server != TranslationService.baseUrl)
+          return;
+        if (translated.length != keys.length) {
+          throw const TranslationException(
+            'Jumlah hasil terjemahan AR tidak cocok.',
+          );
+        }
+        setState(() {
+          for (var i = 0; i < keys.length; i++) {
+            final value = translated[i].trim();
+            if (value.isNotEmpty) _arTranslationCache[keys[i]] = value;
+          }
+          // Jangan evict teks yang sedang dipakai oleh track aktif.
+          final activeKeys = _arTracks
+              .map((track) => track.displayBlock)
+              .whereType<OcrBlock>()
+              .map((block) => _arCacheKey(block.text))
+              .toSet();
+          while (_arTranslationCache.length > _arCacheLimit) {
+            final unused = _arTranslationCache.keys.where(
+              (key) => !activeKeys.contains(key),
+            );
+            if (unused.isEmpty) break;
+            _arTranslationCache.remove(unused.first);
+          }
+          _publishArTracks();
+        });
+      } catch (e) {
+        debugPrint('Terjemahan AR belum tersedia: $e');
       }
     } catch (e) {
       debugPrint('AR frame dilewati: $e');
+      if (_isArFrameCurrent(generation, focusRevision)) _recordArMiss();
     } finally {
-      _arProcessing = false;
-      _lastArSentAt = DateTime.now();
+      if (generation == _arGeneration) {
+        _arProcessing = false;
+        _lastArSentAt = DateTime.now();
+      }
     }
+  }
+
+  // ========================================
+  // ADAPTIVE AR: TRACKING OCR & TRANSLATION CACHE
+  // ========================================
+
+  // Case dipertahankan pada cache (misalnya US dan us dapat berbeda arti).
+  static String _arCacheKey(String text) =>
+      text.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  void _recordArMiss() {
+    setState(() {
+      _arEmptyStreak++;
+      _updateArTracks(const <OcrBlock>[]);
+      _publishArTracks();
+    });
+  }
+
+  void _publishArTracks() {
+    final blocks = <OcrBlock>[];
+    for (final track in _arTracks) {
+      final block = track.displayBlock;
+      if (block == null) continue;
+      blocks.add(
+        OcrBlock(
+          text: block.text,
+          translation: _arTranslationCache[_arCacheKey(block.text)] ?? '',
+          confidence: block.confidence,
+          bbox: block.bbox,
+        ),
+      );
+    }
+    blocks.sort((a, b) {
+      final top = a.bbox.top.compareTo(b.bbox.top);
+      return top != 0 ? top : a.bbox.left.compareTo(b.bbox.left);
+    });
+    _arBlocks = blocks;
+    _arFullText = blocks.map((block) => block.text.trim()).join('\n');
+  }
+
+  void _updateArTracks(List<OcrBlock> incoming) {
+    final unmatched = incoming.toList();
+    final seen = <_ArTextTrack>{};
+
+    // Pass pertama: prioritaskan teks yang sama walau posisi bergeser.
+    // Pass kedua: kandidat teks berbeda harus berada di area yang sama.
+    for (final sameTextOnly in [true, false]) {
+      for (final track in _arTracks) {
+        if (seen.contains(track)) continue;
+        int bestIndex = -1;
+        double bestScore = -1;
+        for (var i = 0; i < unmatched.length; i++) {
+          final block = unmatched[i];
+          final box = _ArTextTrack.rectOf(block);
+          final distance = (track.bounds.center - box.center).distance;
+          final overlap = track.bounds.intersect(box);
+          final intersection = overlap.isEmpty
+              ? 0.0
+              : overlap.width * overlap.height;
+          final union =
+              track.bounds.width * track.bounds.height +
+              box.width * box.height -
+              intersection;
+          final iou = union > 0 ? intersection / union : 0.0;
+          if (sameTextOnly) {
+            if (!track.matchesText(block) || (iou < 0.10 && distance > 180))
+              continue;
+          } else if (iou < 0.35 || distance > 150) {
+            continue;
+          }
+          final score = iou - distance / 1000;
+          if (bestIndex == -1 || score > bestScore) {
+            bestIndex = i;
+            bestScore = score;
+          }
+        }
+        if (bestIndex >= 0) {
+          track.observe(unmatched.removeAt(bestIndex));
+          seen.add(track);
+        }
+      }
+    }
+    for (final track in _arTracks) {
+      if (!seen.contains(track)) track.miss();
+    }
+    _arTracks.removeWhere((track) => track.misses >= 3);
+    for (final block in unmatched) {
+      _arTracks.add(_ArTextTrack(block));
+    }
+    if (_arEmptyStreak >= 3) _arTracks.clear();
   }
 
   // ========================================
@@ -666,10 +945,11 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     _zoomPanelOpen = false;
     _zoomDragging = false;
+    _adjustingFocus = false;
     _arGeneration++;
     _arProcessing = false;
     _arStreaming = false;
-    _arBlocks = const [];
+    _invalidateFocus();
 
     final starting = _starting;
 
@@ -841,11 +1121,12 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     setState(() {
       _zoom = next;
+      _invalidateFocus();
     });
 
-    final Future<void> operation = controller.setZoomLevel(next).catchError(
-      (Object _) {},
-    );
+    final Future<void> operation = controller
+        .setZoomLevel(next)
+        .catchError((Object _) {});
 
     _zoomOperations.add(operation);
 
@@ -997,9 +1278,7 @@ class _S04SmartScanState extends State<S04SmartScan>
               decoration: BoxDecoration(
                 color: glassColor.withValues(alpha: 0.43),
                 borderRadius: BorderRadius.circular(30),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.28),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1187,108 +1466,348 @@ class _S04SmartScanState extends State<S04SmartScan>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final frameW = constraints.maxWidth;
-        final frameH = constraints.maxHeight;
-        if (frameW <= 0 || frameH <= 0) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        if (!w.isFinite || !h.isFinite || w < 72 || h < 32) {
           return const SizedBox.shrink();
+        }
+        final bounds = Rect.fromLTWH(0, 0, w, h);
+        final candidates = <({Rect rect, OcrBlock block, double score})>[];
+        String normalize(String text) =>
+            text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+        // Seleksi tampilan saja: semua hasil asli tetap ada di panel detail.
+        for (final block in _arBlocks) {
+          final source = normalize(block.text);
+          final target = normalize(block.translation);
+          if (source.isEmpty ||
+              target.isEmpty ||
+              source == target ||
+              !RegExp(r'[A-Za-zÀ-ÖØ-öø-ÿ]').hasMatch(source)) {
+            continue;
+          }
+          final b = block.bbox;
+          if (!b.left.isFinite ||
+              !b.top.isFinite ||
+              !b.width.isFinite ||
+              !b.height.isFinite ||
+              b.width <= 0 ||
+              b.height <= 0) {
+            continue;
+          }
+          final raw = Rect.fromLTWH(
+            b.left * w / _arImageWidth,
+            b.top * h / _arImageHeight,
+            b.width * w / _arImageWidth,
+            b.height * h / _arImageHeight,
+          );
+          if (!raw.isFinite) continue;
+          final rect = raw.intersect(bounds);
+          if (rect.isEmpty) continue;
+          final distance = (rect.center - bounds.center).distance;
+          final score =
+              math.sqrt(rect.width * rect.height) /
+              (1.0 + distance / math.max(w, h));
+          candidates.add((rect: rect, block: block, score: score));
+        }
+        candidates.sort((a, b) => b.score.compareTo(a.score));
+
+        // Setiap label diputuskan secara independen.
+        final labels = <({Rect rect, OcrBlock block, double font})>[];
+        final highlights = <({Rect rect, OcrBlock block})>[];
+        const maxLabels = 3;
+        const maxHighlights = 3;
+        for (final item in candidates) {
+          if (labels.length >= maxLabels) break;
+          final r = item.rect;
+          final width = math.min(w, math.max(72.0, r.width + 24));
+          final font = (r.height * .55).clamp(12.0, 14.0).toDouble();
+          final painter = TextPainter(
+            text: TextSpan(
+              text: item.block.translation.trim(),
+              style: TextStyle(
+                fontSize: font,
+                fontWeight: FontWeight.w700,
+                height: 1.15,
+              ),
+            ),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 2,
+            ellipsis: '…',
+          )..layout(maxWidth: width - 14);
+          final height = math.max(28.0, painter.height + 8);
+          painter.dispose();
+          if (height > h) continue;
+          final left = (r.center.dx - width / 2)
+              .clamp(0.0, w - width)
+              .toDouble();
+          // Coba posisi asli, di atas, lalu di bawah teks.
+          Rect? chosen;
+          for (final y in [r.top, r.top - height - 4, r.bottom + 4]) {
+            final top = y.clamp(0.0, h - height).toDouble();
+            final box = Rect.fromLTWH(left, top, width, height);
+            if (!labels.any((other) => other.rect.inflate(4).overlaps(box))) {
+              chosen = box;
+              break;
+            }
+          }
+          if (chosen != null) {
+            labels.add((rect: chosen, block: item.block, font: font));
+          }
+        }
+
+        // Highlight hanya untuk kandidat yang belum mendapatkan label.
+        for (final item in candidates) {
+          if (highlights.length >= maxHighlights) break;
+          if (labels.any(
+                (l) =>
+                    identical(l.block, item.block) ||
+                    l.rect.inflate(3).overlaps(item.rect),
+              ) ||
+              highlights.any((l) => l.rect.inflate(3).overlaps(item.rect))) {
+            continue;
+          }
+          highlights.add((rect: item.rect, block: item.block));
         }
 
         return Stack(
-          clipBehavior: Clip.none,
+          clipBehavior: Clip.hardEdge,
           children: [
-            for (final block in _arBlocks)
-              _buildArBubble(block, frameW, frameH),
+            for (final item in highlights)
+              Positioned.fromRect(
+                rect: item.rect,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () =>
+                      unawaited(_openArReview(preferred: [item.block])),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0x184664F2),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: const Color(0xFF93A7FF)),
+                    ),
+                  ),
+                ),
+              ),
+            for (final label in labels)
+              Positioned.fromRect(
+                rect: label.rect,
+                child: Semantics(
+                  button: true,
+                  label: 'Lihat hasil terjemahan',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        unawaited(_openArReview(preferred: [label.block])),
+                    child: Container(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xE81B2347),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF8095FF)),
+                      ),
+                      child: Text(
+                        label.block.translation.trim(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: label.font,
+                          fontWeight: FontWeight.w700,
+                          height: 1.15,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         );
       },
     );
   }
 
-  Widget _buildArBubble(OcrBlock block, double frameW, double frameH) {
-    final scaleX = frameW / _arImageWidth;
-    final scaleY = frameH / _arImageHeight;
+  Future<void> _openArReview({List<OcrBlock>? preferred}) async {
+    if (!mounted || _disposing || _busy || _suspended || _arBlocks.isEmpty)
+      return;
 
-    final rawLeft = block.bbox.left * scaleX;
-    final rawTop = block.bbox.top * scaleY;
-    final rawWidth = block.bbox.width * scaleX;
-    final rawHeight = block.bbox.height * scaleY;
+    // Snapshot agar hasil tidak berubah saat pengguna membaca panel.
+    final snapshot = List<OcrBlock>.of(_arBlocks);
+    final capturedText = _arFullText.trim().isNotEmpty
+        ? _arFullText.trim()
+        : snapshot
+              .map((b) => b.text.trim())
+              .where((t) => t.isNotEmpty)
+              .join('\n');
+    int compareBlocks(OcrBlock a, OcrBlock b) {
+      final top = a.bbox.top.compareTo(b.bbox.top);
+      return top != 0 ? top : a.bbox.left.compareTo(b.bbox.left);
+    }
 
-    final boxWidth = rawWidth.clamp(68.0, frameW).toDouble();
-    final boxHeight =
-        math.max(rawHeight + 8.0, 28.0).clamp(28.0, 68.0).toDouble();
-    final left =
-        rawLeft.clamp(0.0, math.max(0.0, frameW - boxWidth)).toDouble();
-    final top = (rawTop - 3.0)
-        .clamp(0.0, math.max(0.0, frameH - boxHeight))
-        .toDouble();
+    snapshot.sort(compareBlocks);
+    final selected = (preferred ?? const <OcrBlock>[]).toSet();
+    final ordered = [
+      ...snapshot.where(selected.contains),
+      ...snapshot.where((b) => !selected.contains(b)),
+    ];
 
-    return Positioned(
-      left: left,
-      top: top,
-      child: GestureDetector(
-        onTap: () {
-          if (_arFullText.trim().isNotEmpty) {
-            unawaited(_openArReview());
-          }
-        },
-        child: Container(
-          constraints: BoxConstraints(
-            minWidth: boxWidth,
-            maxWidth: math.max(boxWidth, frameW - left),
-            minHeight: boxHeight,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: const Color(0xE81B2347),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: const Color(0xFF8095FF).withValues(alpha: 0.90),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          alignment: Alignment.centerLeft,
-          child: Text(
-            block.translation,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              height: 1.2,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openArReview() async {
-    if (_busy || _suspended || _arFullText.trim().isEmpty) return;
-
-    final capturedText = _arFullText;
-
-    setState(() {
-      _suspended = true;
-    });
-
+    setState(() => _suspended = true);
     try {
       await _stopCamera();
-      if (!mounted) return;
+      if (!mounted || _disposing || !_tabVisible || !_appVisible) return;
 
-      await _openOcrResult(capturedText, sourceLabel: 'Kamera AR');
+      final openFullReview = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: colors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (sheetContext) {
+          final theme = sheetContext.appColors;
+          return SafeArea(
+            top: false,
+            child: SizedBox(
+              height: MediaQuery.sizeOf(sheetContext).height * .72,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Hasil Terjemahan AR',
+                                style: TextStyle(
+                                  color: theme.ink,
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${ordered.length} blok • English → Indonesia',
+                                style: TextStyle(
+                                  color: theme.muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              if (selected.isNotEmpty)
+                                Text(
+                                  'Area pilihan ditampilkan terlebih dahulu',
+                                  style: TextStyle(
+                                    color: theme.muted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Tutup',
+                          onPressed: () =>
+                              Navigator.of(sheetContext).pop(false),
+                          icon: Icon(Icons.close, color: theme.ink),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: theme.border),
+                  Expanded(
+                    child: ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: ordered.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (_, index) {
+                        final block = ordered[index];
+                        return Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: theme.background,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: theme.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'ENGLISH',
+                                style: TextStyle(
+                                  color: theme.muted,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              SelectableText(
+                                block.text,
+                                style: TextStyle(
+                                  color: theme.ink,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'INDONESIA',
+                                style: TextStyle(
+                                  color: theme.primary,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              SelectableText(
+                                block.translation.trim().isEmpty
+                                    ? 'Terjemahan belum tersedia.'
+                                    : block.translation,
+                                style: TextStyle(
+                                  color: theme.ink,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (capturedText.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: () => Navigator.of(sheetContext).pop(true),
+                          child: const Text('Buka OCR Review'),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      if (openFullReview == true &&
+          mounted &&
+          !_disposing &&
+          _tabVisible &&
+          _appVisible) {
+        await _openOcrResult(capturedText, sourceLabel: 'Kamera AR');
+      }
     } finally {
-      if (mounted) {
-        setState(() {
-          _suspended = false;
-        });
+      if (mounted && !_disposing) {
+        setState(() => _suspended = false);
         _syncCamera();
       }
     }
@@ -1576,7 +2095,9 @@ class _S04SmartScanState extends State<S04SmartScan>
         _glassCircleButton(
           icon: Icons.fullscreen_rounded,
           tooltip: 'Kamera fullscreen',
-          onTap: _busy || _suspended ? null : () => unawaited(_openFullCamera()),
+          onTap: _busy || _suspended
+              ? null
+              : () => unawaited(_openFullCamera()),
         ),
       ],
     );
@@ -1831,7 +2352,11 @@ class _S04SmartScanState extends State<S04SmartScan>
   Future<void> _scanCamera() async {
     final controller = _camera;
 
-    if (controller == null || !_cameraReady || _busy || _changingFlash) {
+    if (controller == null ||
+        !_cameraReady ||
+        _busy ||
+        _adjustingFocus ||
+        _changingFlash) {
       return;
     }
 
@@ -1925,9 +2450,7 @@ class _S04SmartScanState extends State<S04SmartScan>
       final text = result.fullText.trim();
 
       if (text.isEmpty) {
-        _showMessage(
-          'Tidak ada teks di dalam bingkai. Coba dekatkan kamera.',
-        );
+        _showMessage('Tidak ada teks di dalam bingkai. Coba dekatkan kamera.');
         return;
       }
 
@@ -2123,12 +2646,129 @@ class _S04SmartScanState extends State<S04SmartScan>
     );
   }
 
+  Widget _buildFocusArea() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        // Sisakan ruang untuk header, petunjuk, kontrol, dan handle.
+        final area = Rect.fromLTRB(24, 82, w - 24, h - 132);
+        if (area.width <= 0 || area.height <= 0) {
+          return const SizedBox.shrink();
+        }
+        final region = _focusRegion;
+        final initial = Rect.fromLTRB(
+          _frameHorizontal,
+          h * _frameTop,
+          w - _frameHorizontal,
+          h * (1 - _frameBottom),
+        ).intersect(area);
+        final rect = region == null
+            ? initial
+            : Rect.fromLTRB(
+                area.left + region.left * area.width,
+                area.top + region.top * area.height,
+                area.left + region.right * area.width,
+                area.top + region.bottom * area.height,
+              );
+        // Gesture delta kumulatif via rect lokal, agar update cepat tidak
+        // bergantung pada rebuild berikutnya.
+        Widget handle(int dx, int dy) {
+          final x = dx < 0
+              ? rect.left
+              : dx > 0
+              ? rect.right
+              : rect.center.dx;
+          final y = dy < 0
+              ? rect.top
+              : dy > 0
+              ? rect.bottom
+              : rect.center.dy;
+          return Positioned(
+            key: ValueKey('focus-$dx-$dy'),
+            left: x - 20,
+            top: y - 20,
+            width: 40,
+            height: 40,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => _beginFocusGesture(),
+              onPanUpdate: (details) {
+                final r = _focusRegion;
+                final current = r == null
+                    ? rect
+                    : Rect.fromLTRB(
+                        area.left + r.left * area.width,
+                        area.top + r.top * area.height,
+                        area.left + r.right * area.width,
+                        area.top + r.bottom * area.height,
+                      );
+                _updateFocus(current, area, details.delta, dx, dy);
+              },
+              onPanEnd: (_) => _endFocusGesture(),
+              onPanCancel: _endFocusGesture,
+              child: const SizedBox.expand(),
+            ),
+          );
+        }
+
+        return Listener(
+          onPointerDown: (_) => _dismissFocusHint(),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(painter: _FocusMaskPainter(rect)),
+                ),
+              ),
+              Positioned.fromRect(
+                rect: rect,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    IgnorePointer(
+                      child: CustomPaint(
+                        key: _scanFrameKey,
+                        painter: _ScannerCornersPainter(),
+                      ),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onPanStart: (_) => _beginFocusGesture(),
+                      onPanUpdate: (details) {
+                        final r = _focusRegion;
+                        final current = r == null
+                            ? rect
+                            : Rect.fromLTRB(
+                                area.left + r.left * area.width,
+                                area.top + r.top * area.height,
+                                area.left + r.right * area.width,
+                                area.top + r.bottom * area.height,
+                              );
+                        _updateFocus(current, area, details.delta, 0, 0);
+                      },
+                      onPanEnd: (_) => _endFocusGesture(),
+                      onPanCancel: _endFocusGesture,
+                      child: _adjustingFocus
+                          ? const SizedBox.expand()
+                          : _buildArOverlay(),
+                    ),
+                  ],
+                ),
+              ),
+              for (final dx in [-1, 0, 1])
+                for (final dy in [-1, 0, 1])
+                  if (dx != 0 || dy != 0) handle(dx, dy),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildScanner(double scanHeight) {
-    final hintText = _arEnabled
-        ? (_arBlocks.isNotEmpty
-              ? 'Ketuk kotak terjemahan AR untuk detail'
-              : 'AR Live aktif • Arahkan ke teks bahasa Inggris')
-        : 'Arahkan kamera ke teks yang jelas';
+    final hasArResults = _arEnabled && _arBlocks.isNotEmpty;
+    final showHint = _showFocusHint && !hasArResults && !_adjustingFocus;
 
     return Container(
       width: double.infinity,
@@ -2147,53 +2787,47 @@ class _S04SmartScanState extends State<S04SmartScan>
             ),
           ),
 
-          // Bingkai Scan + Overlay AR Real-Time
+          // ROI dinamis: crop live dan foto memakai GlobalKey yang sama.
+          Positioned.fill(child: _buildFocusArea()),
+
           Positioned(
-            left: _frameHorizontal,
-            right: _frameHorizontal,
-            top: scanHeight * _frameTop,
-            bottom: scanHeight * _frameBottom,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      key: _scanFrameKey,
-                      painter: _ScannerCornersPainter(),
-                    ),
-                  ),
-                ),
-                Positioned.fill(child: _buildArOverlay()),
-              ],
-            ),
+            top: 17,
+            left: 17,
+            right: 17,
+            child: _buildScannerHeader(),
           ),
 
-          Positioned(top: 17, left: 17, right: 17, child: _buildScannerHeader()),
-
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: 87,
-            child: IgnorePointer(
+          // Petunjuk sementara; hasil AR tetap dapat dibuka setelah petunjuk hilang.
+          if (showHint || hasArResults)
+            Positioned(
+              left: 20,
+              right: 20,
+              bottom: 78,
               child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Text(
-                    hintText,
-                    style: const TextStyle(color: Colors.white, fontSize: 11),
+                child: GestureDetector(
+                  onTap: hasArResults
+                      ? () => unawaited(_openArReview())
+                      : _dismissFocusHint,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Text(
+                      hasArResults
+                          ? '${_arBlocks.length} blok • Lihat semua terjemahan'
+                          : 'Geser bingkai • Tarik sudut',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 11),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
           Positioned(
             left: 17,
@@ -2234,7 +2868,7 @@ class _S04SmartScanState extends State<S04SmartScan>
       children: [
         InkWell(
           borderRadius: BorderRadius.circular(60),
-          onTap: _cameraReady && !_busy && !_changingFlash
+          onTap: _cameraReady && !_busy && !_adjustingFocus && !_changingFlash
               ? () => unawaited(_scanCamera())
               : null,
           child: Container(
@@ -2358,8 +2992,9 @@ class _S04SmartScanState extends State<S04SmartScan>
                       labels[index],
                       style: TextStyle(
                         color: selected ? colors.primary : colors.muted,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                         fontSize: 11,
                       ),
                     ),
@@ -2430,6 +3065,85 @@ class _S04SmartScanState extends State<S04SmartScan>
 // ==========================================
 // BACKGROUND ISOLATE: CROP & ENCODE FRAME AR
 // ==========================================
+
+// Track menyimpan OCR terkonfirmasi, bukan pasangan OCR/terjemahan.
+// Terjemahan dikelola cache di S04 agar tidak berubah setiap respons OCR.
+class _ArTextTrack {
+  Rect bounds;
+  Rect _smoothed;
+  OcrBlock? _confirmed;
+  OcrBlock _pending;
+  int _votes = 1;
+  int misses = 0;
+
+  _ArTextTrack(OcrBlock block)
+    : bounds = rectOf(block),
+      _smoothed = rectOf(block),
+      _pending = block;
+
+  static Rect rectOf(OcrBlock block) => Rect.fromLTWH(
+    block.bbox.left,
+    block.bbox.top,
+    block.bbox.width,
+    block.bbox.height,
+  );
+
+  static String _normalize(String value) =>
+      value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  static bool _same(OcrBlock a, OcrBlock b) =>
+      _normalize(a.text) == _normalize(b.text);
+
+  bool matchesText(OcrBlock block) {
+    final confirmed = _confirmed;
+    return _same(confirmed ?? _pending, block);
+  }
+
+  void observe(OcrBlock block) {
+    misses = 0;
+    bounds = rectOf(block);
+    final confirmed = _confirmed;
+    if (confirmed != null && _same(confirmed, block)) {
+      _smoothed = Rect.lerp(_smoothed, bounds, 0.35)!;
+      _pending = confirmed;
+      _votes = 0;
+      return;
+    }
+    if (_same(_pending, block)) {
+      _votes++;
+    } else {
+      _pending = block;
+      _votes = 1;
+    }
+    // Noise sesaat tidak mengganti hasil lama. Objek baru tetap bisa masuk.
+    if (_votes >= (confirmed == null ? 2 : 4)) {
+      _confirmed = _pending;
+      _smoothed = bounds;
+      _votes = 0;
+    }
+  }
+
+  void miss() {
+    misses++;
+    _votes = 0;
+  }
+
+  OcrBlock? get displayBlock {
+    final block = _confirmed;
+    if (block == null) return null;
+    return OcrBlock(
+      text: block.text,
+      translation: '',
+      confidence: block.confidence,
+      bbox: OcrBbox(
+        left: _smoothed.left,
+        top: _smoothed.top,
+        width: _smoothed.width,
+        height: _smoothed.height,
+      ),
+    );
+  }
+}
 
 class _ArFramePayload {
   final int width;
@@ -2567,38 +3281,49 @@ Uint8List? _encodeArFrameCrop(_ArFramePayload p) {
 // PAINTER EMPAT SUDUT SCANNER
 // ==========================================
 
+// Geometri bersama agar masker dan garis sudut selalu sejajar.
+const double _focusStrokeWidth = 2.5;
+
+double _focusCornerRadius(Size size) =>
+    math.min(13.0, math.min(size.width, size.height) / 6);
+
 class _ScannerCornersPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = const Color(0xFF8095FF)
-      ..strokeWidth = 2.5
+      ..strokeWidth = _focusStrokeWidth
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    const double length = 33;
-    const double radius = 13;
+    final inset = _focusStrokeWidth / 2;
+    if (size.width <= 2 * inset || size.height <= 2 * inset) return;
 
-    final w = size.width;
-    final h = size.height;
+    final left = inset;
+    final top = inset;
+    final right = size.width - inset;
+    final bottom = size.height - inset;
+    final radius = math.max(0.0, _focusCornerRadius(size) - inset);
+    final length = math.min(33.0, math.min(right - left, bottom - top) / 3);
+    final arcRadius = Radius.circular(radius);
 
     final path = Path()
-      ..moveTo(0, length)
-      ..lineTo(0, radius)
-      ..quadraticBezierTo(0, 0, radius, 0)
-      ..lineTo(length, 0)
-      ..moveTo(w - length, 0)
-      ..lineTo(w - radius, 0)
-      ..quadraticBezierTo(w, 0, w, radius)
-      ..lineTo(w, length)
-      ..moveTo(0, h - length)
-      ..lineTo(0, h - radius)
-      ..quadraticBezierTo(0, h, radius, h)
-      ..lineTo(length, h)
-      ..moveTo(w - length, h)
-      ..lineTo(w - radius, h)
-      ..quadraticBezierTo(w, h, w, h - radius)
-      ..lineTo(w, h - length);
+      ..moveTo(left, top + length)
+      ..lineTo(left, top + radius)
+      ..arcToPoint(Offset(left + radius, top), radius: arcRadius)
+      ..lineTo(left + length, top)
+      ..moveTo(right - length, top)
+      ..lineTo(right - radius, top)
+      ..arcToPoint(Offset(right, top + radius), radius: arcRadius)
+      ..lineTo(right, top + length)
+      ..moveTo(right, bottom - length)
+      ..lineTo(right, bottom - radius)
+      ..arcToPoint(Offset(right - radius, bottom), radius: arcRadius)
+      ..lineTo(right - length, bottom)
+      ..moveTo(left + length, bottom)
+      ..lineTo(left + radius, bottom)
+      ..arcToPoint(Offset(left, bottom - radius), radius: arcRadius)
+      ..lineTo(left, bottom - length);
 
     canvas.drawPath(path, paint);
   }
@@ -2607,4 +3332,28 @@ class _ScannerCornersPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) {
     return false;
   }
+}
+
+// Masker fokus hanya visual; koordinat crop memakai bingkai yang sama.
+class _FocusMaskPainter extends CustomPainter {
+  final Rect region;
+  const _FocusMaskPainter(this.region);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final mask = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          region,
+          Radius.circular(_focusCornerRadius(region.size)),
+        ),
+      );
+    canvas.drawPath(mask, Paint()..color = const Color(0x66000000));
+  }
+
+  @override
+  bool shouldRepaint(covariant _FocusMaskPainter oldDelegate) =>
+      oldDelegate.region != region;
 }
