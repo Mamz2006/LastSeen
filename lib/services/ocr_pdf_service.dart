@@ -1,17 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'offline_ai_service.dart';
+import 'settings_store.dart';
 import 'translation_service.dart';
 
 // ==============================================
-// LASTSEEN - OCR & PDF API SERVICE
+// LASTSEEN - OCR & PDF SERVICE (HYBRID)
 //
-// Menghubungkan Flutter ke endpoint Flask:
-// - POST /ocr-translate (YOLOv8n + TrOCR-small + MarianMT)
-// - POST /pdf-translate (PyMuPDF + fallback OCR + MarianMT)
+// - Mode Online   : Flask GPU (YOLOv8n + TrOCR-small + MarianMT + PyMuPDF)
+// - Mode Offline  : OfflineAiService (ML Kit OCR/Translation + Syncfusion PDF)
+// - Mode Otomatis : Prioritas server GPU, otomatis fallback offline
 // ==============================================
 
 class OcrBbox {
@@ -107,7 +110,7 @@ class OcrTranslateResult {
 
 class PdfPageTranslation {
   final int pageNumber;
-  final String extractionMethod; // 'pdf_text' atau 'ocr_fallback'
+  final String extractionMethod; // 'pdf_text', 'ocr_fallback', 'pdf_text_offline'
   final String originalText;
   final String translatedText;
 
@@ -169,34 +172,60 @@ class OcrPdfService {
   OcrPdfService._();
 
   static const Duration _ocrTimeout = Duration(seconds: 45);
-  static const Duration _realtimeTimeout = Duration(seconds: 6);
+  static const Duration _realtimeTimeout = Duration(seconds: 8);
   static const Duration _pdfTimeout = Duration(seconds: 90);
 
   static String get _baseUrl => TranslationService.baseUrl;
 
-  /// Kirim file gambar (dari path lokal) ke POST /ocr-translate
   static Future<OcrTranslateResult> scanImagePath(
     String filePath, {
     String sourceLang = 'en',
     String targetLang = 'id',
     bool translate = true,
-    String mode = 'photo', // 'photo' atau 'realtime'
+    String mode = 'photo',
   }) async {
-    final uri = Uri.parse('$_baseUrl/ocr-translate');
-    final request = http.MultipartRequest('POST', uri)
-      ..fields['source_lang'] = sourceLang.trim().toLowerCase()
-      ..fields['target_lang'] = targetLang.trim().toLowerCase()
-      ..fields['translate'] = translate ? 'true' : 'false'
-      ..fields['mode'] = mode
-      ..files.add(await http.MultipartFile.fromPath('image', filePath));
+    final transMode = SettingsStore.notifier.value.translationMode;
 
-    return _sendOcrRequest(
-      request,
-      timeout: mode == 'realtime' ? _realtimeTimeout : _ocrTimeout,
-    );
+    if (transMode == TranslationMode.offline) {
+      return OfflineAiService.scanImagePathOffline(
+        filePath,
+        sourceLang: sourceLang,
+        targetLang: targetLang,
+        translate: translate,
+        mode: mode,
+      );
+    }
+
+    try {
+      final uri = Uri.parse('$_baseUrl/ocr-translate');
+      final request = http.MultipartRequest('POST', uri)
+        ..headers['ngrok-skip-browser-warning'] = 'true'
+        ..headers['Accept'] = 'application/json'
+        ..fields['source_lang'] = sourceLang.trim().toLowerCase()
+        ..fields['target_lang'] = targetLang.trim().toLowerCase()
+        ..fields['translate'] = translate ? 'true' : 'false'
+        ..fields['mode'] = mode
+        ..files.add(await http.MultipartFile.fromPath('image', filePath));
+
+      return await _sendOcrRequest(
+        request,
+        timeout: mode == 'realtime' ? _realtimeTimeout : _ocrTimeout,
+      );
+    } catch (e) {
+      if (transMode == TranslationMode.automatic &&
+          (!translate || await OfflineAiService.isEnIdPackReady())) {
+        return OfflineAiService.scanImagePathOffline(
+          filePath,
+          sourceLang: sourceLang,
+          targetLang: targetLang,
+          translate: translate,
+          mode: mode,
+        );
+      }
+      rethrow;
+    }
   }
 
-  /// Kirim gambar dalam bentuk bytes ke POST /ocr-translate (dipakai AR Real-Time)
   static Future<OcrTranslateResult> scanImageBytes(
     Uint8List bytes, {
     String filename = 'frame.jpg',
@@ -205,20 +234,48 @@ class OcrPdfService {
     bool translate = true,
     String mode = 'realtime',
   }) async {
-    final uri = Uri.parse('$_baseUrl/ocr-translate');
-    final request = http.MultipartRequest('POST', uri)
-      ..fields['source_lang'] = sourceLang.trim().toLowerCase()
-      ..fields['target_lang'] = targetLang.trim().toLowerCase()
-      ..fields['translate'] = translate ? 'true' : 'false'
-      ..fields['mode'] = mode
-      ..files.add(
-        http.MultipartFile.fromBytes('image', bytes, filename: filename),
-      );
+    final transMode = SettingsStore.notifier.value.translationMode;
 
-    return _sendOcrRequest(
-      request,
-      timeout: mode == 'realtime' ? _realtimeTimeout : _ocrTimeout,
-    );
+    if (transMode == TranslationMode.offline) {
+      return OfflineAiService.scanImageBytesOffline(
+        bytes,
+        sourceLang: sourceLang,
+        targetLang: targetLang,
+        translate: translate,
+        mode: mode,
+      );
+    }
+
+    try {
+      final uri = Uri.parse('$_baseUrl/ocr-translate');
+      final request = http.MultipartRequest('POST', uri)
+        ..headers['ngrok-skip-browser-warning'] = 'true'
+        ..headers['Accept'] = 'application/json'
+        ..fields['source_lang'] = sourceLang.trim().toLowerCase()
+        ..fields['target_lang'] = targetLang.trim().toLowerCase()
+        ..fields['translate'] = translate ? 'true' : 'false'
+        ..fields['mode'] = mode
+        ..files.add(
+          http.MultipartFile.fromBytes('image', bytes, filename: filename),
+        );
+
+      return await _sendOcrRequest(
+        request,
+        timeout: mode == 'realtime' ? _realtimeTimeout : _ocrTimeout,
+      );
+    } catch (e) {
+      if (transMode == TranslationMode.automatic &&
+          (!translate || await OfflineAiService.isEnIdPackReady())) {
+        return OfflineAiService.scanImageBytesOffline(
+          bytes,
+          sourceLang: sourceLang,
+          targetLang: targetLang,
+          translate: translate,
+          mode: mode,
+        );
+      }
+      rethrow;
+    }
   }
 
   static Future<OcrTranslateResult> _sendOcrRequest(
@@ -243,11 +300,15 @@ class OcrPdfService {
       throw TranslationException(detail);
     } on TimeoutException {
       throw const TranslationException(
-        'Proses OCR melebihi batas waktu. Pastikan server Flask aktif dan ukuran gambar tidak terlalu besar.',
+        'Proses OCR melebihi batas waktu. Pastikan server cloud aktif atau unduh paket offline di Settings.',
+      );
+    } on SocketException {
+      throw const TranslationException(
+        'Tidak ada koneksi internet untuk OCR online.',
       );
     } on FormatException {
       throw const TranslationException(
-        'Respons OCR dari server tidak valid (bukan format JSON).',
+        'Respons OCR dari server tidak valid. Pastikan server Colab aktif atau gunakan Mode Offline.',
       );
     } on http.ClientException catch (e) {
       throw TranslationException(
@@ -259,7 +320,6 @@ class OcrPdfService {
     }
   }
 
-  /// Kirim berkas PDF (dari path lokal atau bytes) ke POST /pdf-translate
   static Future<PdfTranslateResult> translatePdf({
     String? filePath,
     Uint8List? bytes,
@@ -273,22 +333,38 @@ class OcrPdfService {
       throw const TranslationException('Berkas PDF belum dipilih.');
     }
 
-    final uri = Uri.parse('$_baseUrl/pdf-translate');
-    final request = http.MultipartRequest('POST', uri)
-      ..fields['source_lang'] = sourceLang.trim().toLowerCase()
-      ..fields['target_lang'] = targetLang.trim().toLowerCase()
-      ..fields['translate'] = translate ? 'true' : 'false'
-      ..fields['max_pages'] = maxPages.toString();
+    final transMode = SettingsStore.notifier.value.translationMode;
 
-    if (bytes != null) {
-      request.files.add(
-        http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    if (transMode == TranslationMode.offline) {
+      return OfflineAiService.translatePdfOffline(
+        filePath: filePath,
+        bytes: bytes,
+        filename: filename,
+        sourceLang: sourceLang,
+        targetLang: targetLang,
+        translate: translate,
+        maxPages: maxPages,
       );
-    } else {
-      request.files.add(await http.MultipartFile.fromPath('file', filePath!));
     }
 
     try {
+      final uri = Uri.parse('$_baseUrl/pdf-translate');
+      final request = http.MultipartRequest('POST', uri)
+        ..headers['ngrok-skip-browser-warning'] = 'true'
+        ..headers['Accept'] = 'application/json'
+        ..fields['source_lang'] = sourceLang.trim().toLowerCase()
+        ..fields['target_lang'] = targetLang.trim().toLowerCase()
+        ..fields['translate'] = translate ? 'true' : 'false'
+        ..fields['max_pages'] = maxPages.toString();
+
+      if (bytes != null) {
+        request.files.add(
+          http.MultipartFile.fromBytes('file', bytes, filename: filename),
+        );
+      } else {
+        request.files.add(await http.MultipartFile.fromPath('file', filePath!));
+      }
+
       final streamed = await request.send().timeout(_pdfTimeout);
       final response = await http.Response.fromStream(streamed);
       final bodyText = utf8.decode(response.bodyBytes);
@@ -304,19 +380,19 @@ class OcrPdfService {
           ? decoded['detail'].toString()
           : 'Server PDF mengembalikan status HTTP ${response.statusCode}.';
       throw TranslationException(detail);
-    } on TimeoutException {
-      throw const TranslationException(
-        'Proses ekstraksi & terjemahan PDF habis waktu. Coba kurangi jumlah halaman atau cek server Flask.',
-      );
-    } on FormatException {
-      throw const TranslationException(
-        'Respons PDF dari server tidak valid (bukan format JSON).',
-      );
-    } on http.ClientException catch (e) {
-      throw TranslationException(
-        'Gagal terhubung ke server PDF ($_baseUrl): ${e.message}',
-      );
     } catch (e) {
+      if (transMode == TranslationMode.automatic &&
+          (!translate || await OfflineAiService.isEnIdPackReady())) {
+        return OfflineAiService.translatePdfOffline(
+          filePath: filePath,
+          bytes: bytes,
+          filename: filename,
+          sourceLang: sourceLang,
+          targetLang: targetLang,
+          translate: translate,
+          maxPages: maxPages,
+        );
+      }
       if (e is TranslationException) rethrow;
       throw TranslationException('Terjadi kesalahan saat memproses PDF: $e');
     }

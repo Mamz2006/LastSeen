@@ -67,7 +67,8 @@ class OfflineLanguagePack {
 // ==============================================
 
 class AppSettings {
-  static const String defaultApiBaseUrl = 'https://pristine-yanking-relearn.ngrok-free.dev';
+  static const String defaultApiBaseUrl =
+      'https://pristine-yanking-relearn.ngrok-free.dev';
 
   // ==========================================
   // PROFIL PENGGUNA
@@ -141,7 +142,7 @@ class AppSettings {
     this.reminderMinute = 0,
     this.reminderDays = const [1, 2, 3, 4, 5, 6, 7],
     this.downloadedLanguageCodes = const [],
-    this.downloadOverWifiOnly = true,
+    this.downloadOverWifiOnly = false,
   });
 
   static const List<OfflineLanguagePack> catalog = [
@@ -150,7 +151,7 @@ class AppSettings {
       nameId: 'Bahasa Indonesia',
       nameEn: 'Indonesian',
       nativeName: 'Bahasa Indonesia',
-      sizeMb: 0,
+      sizeMb: 30,
     ),
     OfflineLanguagePack(
       code: 'en',
@@ -410,7 +411,15 @@ class AppSettings {
 
     days.sort();
 
-    final downloaded = <String>[];
+    final rawDownloaded = json['downloadedLanguageCodes'];
+    final downloaded = rawDownloaded is List
+        ? rawDownloaded
+              .map((e) => e.toString().trim().toLowerCase())
+              .where((code) => code == 'id' || code == 'en')
+              .toSet()
+              .toList()
+        : <String>[];
+
     final hour = (json['reminderHour'] as num?)?.toInt() ?? 20;
     final minute = (json['reminderMinute'] as num?)?.toInt() ?? 0;
 
@@ -437,7 +446,7 @@ class AppSettings {
       reminderMinute: minute.clamp(0, 59).toInt(),
       reminderDays: days.isEmpty ? const [1, 2, 3, 4, 5, 6, 7] : days,
       downloadedLanguageCodes: downloaded,
-      downloadOverWifiOnly: json['downloadOverWifiOnly'] as bool? ?? true,
+      downloadOverWifiOnly: json['downloadOverWifiOnly'] as bool? ?? false,
     );
   }
 }

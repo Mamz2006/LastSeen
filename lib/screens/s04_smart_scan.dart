@@ -22,7 +22,7 @@ import 's06_import_document.dart';
 // ==========================================
 // LASTSEEN - SMART SCAN REAL-TIME AR
 // LIVE AR OVERLAY + MINI ZOOM + FLASH + OCR
-// (YOLOv8n + TrOCR-small + MarianMT via Flask)
+// (YOLOv8n + TrOCR-small + MarianMT / Offline)
 // ==========================================
 
 class S04SmartScan extends StatefulWidget {
@@ -447,7 +447,16 @@ class _S04SmartScanState extends State<S04SmartScan>
     }
 
     final viewport = previewObject.size;
-    final preview = Size(previewSize.height, previewSize.width);
+    final isViewportPortrait = viewport.height >= viewport.width;
+    final preview = isViewportPortrait
+        ? Size(
+            math.min(previewSize.width, previewSize.height),
+            math.max(previewSize.width, previewSize.height),
+          )
+        : Size(
+            math.max(previewSize.width, previewSize.height),
+            math.min(previewSize.width, previewSize.height),
+          );
     if (viewport.isEmpty || preview.isEmpty) return;
 
     final scale = math.max(
@@ -482,6 +491,7 @@ class _S04SmartScanState extends State<S04SmartScan>
     final payload = _ArFramePayload(
       width: image.width,
       height: image.height,
+      previewRatio: preview.width / preview.height,
       isBgra: isBgra,
       sensorOrientation: controller.description.sensorOrientation,
       mirrored:
@@ -548,9 +558,9 @@ class _S04SmartScanState extends State<S04SmartScan>
           _arFullText = result.fullText;
         });
       } else {
-        // Anti-flicker: bersihkan overlay jika 2 frame berturut-turut kosong
+        // Anti-flicker: bersihkan overlay jika 3 frame berturut-turut kosong
         _arEmptyStreak++;
-        if (_arEmptyStreak >= 2 && _arBlocks.isNotEmpty) {
+        if (_arEmptyStreak >= 3 && _arBlocks.isNotEmpty) {
           setState(() {
             _arBlocks = const [];
             _arFullText = '';
@@ -1193,38 +1203,151 @@ class _S04SmartScanState extends State<S04SmartScan>
           return const SizedBox.shrink();
         }
 
+        final scaleX = frameW / _arImageWidth;
+        final scaleY = frameH / _arImageHeight;
+
+        final sorted = [..._arBlocks]
+          ..sort((a, b) {
+            final dy = a.bbox.top.compareTo(b.bbox.top);
+            return dy != 0 ? dy : a.bbox.left.compareTo(b.bbox.left);
+          });
+
+        final minW = math.min(40.0, frameW);
+        final minH = math.min(20.0, frameH);
+        final placedRects = <Rect>[];
+        final widgets = <Widget>[];
+
+        for (var i = 0; i < sorted.length; i++) {
+          final block = sorted[i];
+          final rawLeft = block.bbox.left * scaleX;
+          final rawTop = block.bbox.top * scaleY;
+          final rawWidth = block.bbox.width * scaleX;
+          final rawHeight = block.bbox.height * scaleY;
+
+          // Padding ekstra agar huruf asli di tepi atas/bawah/kanan tertutup penuh
+          final boxWidth = math
+              .max(rawWidth + 14.0, minW)
+              .clamp(minW, frameW)
+              .toDouble();
+          final boxHeight = math
+              .max(rawHeight + 10.0, minH)
+              .clamp(minH, frameH)
+              .toDouble();
+
+          final left = (rawLeft - 7.0)
+              .clamp(0.0, math.max(0.0, frameW - boxWidth))
+              .toDouble();
+          double top = (rawTop - 5.0)
+              .clamp(0.0, math.max(0.0, frameH - boxHeight))
+              .toDouble();
+
+          // Hindari tumpukan vertikal tanpa menggeser terlalu jauh dari teks asli
+          for (final prev in placedRects) {
+            final overlapX =
+                math.min(left + boxWidth, prev.right) -
+                math.max(left, prev.left);
+            if (overlapX > 8.0 &&
+                top < prev.bottom + 2.0 &&
+                top + boxHeight > prev.top) {
+              final desiredTop = prev.bottom + 2.0;
+              if (desiredTop - top <= 8.0) {
+                top = desiredTop
+                    .clamp(0.0, math.max(0.0, frameH - boxHeight))
+                    .toDouble();
+              }
+            }
+          }
+
+          placedRects.add(Rect.fromLTWH(left, top, boxWidth, boxHeight));
+          widgets.add(
+            _buildArBubble(
+              key: ValueKey('ar_${i}_${block.text}'),
+              block: block,
+              left: left,
+              top: top,
+              width: boxWidth,
+              height: boxHeight,
+            ),
+          );
+        }
+
         return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            for (final block in _arBlocks)
-              _buildArBubble(block, frameW, frameH),
-          ],
+          clipBehavior: Clip.hardEdge,
+          children: widgets,
         );
       },
     );
   }
 
-  Widget _buildArBubble(OcrBlock block, double frameW, double frameH) {
-    final scaleX = frameW / _arImageWidth;
-    final scaleY = frameH / _arImageHeight;
+  double _fitArFontSize({
+    required String text,
+    required double maxWidth,
+    required double maxHeight,
+    required double minFont,
+    required double maxFont,
+  }) {
+    double low = minFont;
+    double high = maxFont;
+    double best = minFont;
 
-    final rawLeft = block.bbox.left * scaleX;
-    final rawTop = block.bbox.top * scaleY;
-    final rawWidth = block.bbox.width * scaleX;
-    final rawHeight = block.bbox.height * scaleY;
+    for (int i = 0; i < 7; i++) {
+      final mid = (low + high) / 2.0;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: mid,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxWidth);
 
-    final boxWidth = rawWidth.clamp(68.0, frameW).toDouble();
-    final boxHeight =
-        math.max(rawHeight + 8.0, 28.0).clamp(28.0, 68.0).toDouble();
-    final left =
-        rawLeft.clamp(0.0, math.max(0.0, frameW - boxWidth)).toDouble();
-    final top = (rawTop - 3.0)
-        .clamp(0.0, math.max(0.0, frameH - boxHeight))
-        .toDouble();
+      final fits = tp.height <= maxHeight && tp.width <= maxWidth + 0.5;
+      tp.dispose();
 
-    return Positioned(
+      if (fits) {
+        best = mid;
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return best;
+  }
+
+  Widget _buildArBubble({
+    required Key key,
+    required OcrBlock block,
+    required double left,
+    required double top,
+    required double width,
+    required double height,
+  }) {
+    final text = block.translation.trim();
+    final isMultiLine = height >= 36.0 || text.length > 38;
+    final availW = math.max(20.0, width - 16.0);
+    final availH = math.max(12.0, height - 8.0);
+
+    final fontSize = isMultiLine
+        ? _fitArFontSize(
+            text: text,
+            maxWidth: availW,
+            maxHeight: availH,
+            minFont: 9.0,
+            maxFont: 18.0,
+          )
+        : (availH * 0.72).clamp(10.0, 17.0).toDouble();
+
+    return AnimatedPositioned(
+      key: key,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
       left: left,
       top: top,
+      width: width,
+      height: height,
       child: GestureDetector(
         onTap: () {
           if (_arFullText.trim().isNotEmpty) {
@@ -1232,39 +1355,51 @@ class _S04SmartScanState extends State<S04SmartScan>
           }
         },
         child: Container(
-          constraints: BoxConstraints(
-            minWidth: boxWidth,
-            maxWidth: math.max(boxWidth, frameW - left),
-            minHeight: boxHeight,
-          ),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: const Color(0xE81B2347),
-            borderRadius: BorderRadius.circular(8),
+            // 100% solid opaque agar teks Inggris di belakang tidak tembus
+            color: const Color(0xFF141A33),
+            borderRadius: BorderRadius.circular(7),
             border: Border.all(
-              color: const Color(0xFF8095FF).withValues(alpha: 0.90),
-              width: 1.2,
+              color: Colors.white.withValues(alpha: 0.24),
+              width: 0.9,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: 8,
+                color: Colors.black.withValues(alpha: 0.32),
+                blurRadius: 6,
                 offset: const Offset(0, 2),
               ),
             ],
           ),
-          alignment: Alignment.centerLeft,
-          child: Text(
-            block.translation,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              height: 1.2,
-            ),
-          ),
+          alignment: isMultiLine ? Alignment.center : Alignment.centerLeft,
+          child: isMultiLine
+              ? Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  softWrap: true,
+                  overflow: TextOverflow.fade,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                )
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.w700,
+                      height: 1.05,
+                    ),
+                  ),
+                ),
         ),
       ),
     );
@@ -2174,7 +2309,7 @@ class _S04SmartScanState extends State<S04SmartScan>
           Positioned(
             left: 20,
             right: 20,
-            bottom: 87,
+            bottom: 66,
             child: IgnorePointer(
               child: Center(
                 child: Container(
@@ -2434,6 +2569,7 @@ class _S04SmartScanState extends State<S04SmartScan>
 class _ArFramePayload {
   final int width;
   final int height;
+  final double previewRatio;
   final bool isBgra;
   final int sensorOrientation;
   final bool mirrored;
@@ -2453,6 +2589,7 @@ class _ArFramePayload {
   const _ArFramePayload({
     required this.width,
     required this.height,
+    required this.previewRatio,
     required this.isBgra,
     required this.sensorOrientation,
     required this.mirrored,
@@ -2480,16 +2617,44 @@ Uint8List? _encodeArFrameCrop(_ArFramePayload p) {
   final rotW = isRotated90 ? rawH : rawW;
   final rotH = isRotated90 ? rawW : rawH;
 
-  final cropX1 = (p.normLeft * rotW).floor().clamp(0, rotW - 1);
-  final cropY1 = (p.normTop * rotH).floor().clamp(0, rotH - 1);
-  final cropX2 = (p.normRight * rotW).ceil().clamp(cropX1 + 1, rotW);
-  final cropY2 = (p.normBottom * rotH).ceil().clamp(cropY1 + 1, rotH);
+  // Koreksi perbedaan rasio aspek antara stream mentah dan preview kamera
+  final streamRatio = rotW / rotH;
+  double visibleW = rotW.toDouble();
+  double visibleH = rotH.toDouble();
+  double streamOffsetX = 0.0;
+  double streamOffsetY = 0.0;
+
+  if (streamRatio > p.previewRatio) {
+    visibleW = rotH * p.previewRatio;
+    streamOffsetX = (rotW - visibleW) / 2.0;
+  } else if (streamRatio < p.previewRatio) {
+    visibleH = rotW / p.previewRatio;
+    streamOffsetY = (rotH - visibleH) / 2.0;
+  }
+
+  final cropX1 = (streamOffsetX + p.normLeft * visibleW)
+      .floor()
+      .clamp(0, rotW - 1)
+      .toInt();
+  final cropY1 = (streamOffsetY + p.normTop * visibleH)
+      .floor()
+      .clamp(0, rotH - 1)
+      .toInt();
+  final cropX2 = (streamOffsetX + p.normRight * visibleW)
+      .ceil()
+      .clamp(cropX1 + 1, rotW)
+      .toInt();
+  final cropY2 = (streamOffsetY + p.normBottom * visibleH)
+      .ceil()
+      .clamp(cropY1 + 1, rotH)
+      .toInt();
 
   final cropW = cropX2 - cropX1;
   final cropH = cropY2 - cropY1;
   if (cropW < 16 || cropH < 16) return null;
 
-  const int maxDim = 560;
+  // Resolusi 800 px agar teks lebih tajam untuk YOLOv8n + TrOCR-small
+  const int maxDim = 800;
   final double downscale = math.min(1.0, maxDim / math.max(cropW, cropH));
   final int outW = math.max(16, (cropW * downscale).round());
   final int outH = math.max(16, (cropH * downscale).round());
@@ -2560,7 +2725,7 @@ Uint8List? _encodeArFrameCrop(_ArFramePayload p) {
     }
   }
 
-  return Uint8List.fromList(img.encodeJpg(outImg, quality: 78));
+  return Uint8List.fromList(img.encodeJpg(outImg, quality: 85));
 }
 
 // ==========================================

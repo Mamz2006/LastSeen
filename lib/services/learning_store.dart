@@ -11,8 +11,7 @@ import '../theme/theme_extensions.dart';
 // LASTSEEN - LEARNING STORE
 //
 // SINGLE SOURCE OF TRUTH
-// NO DUMMY DATA
-// LOCAL STORAGE
+// LOCAL STORAGE + BUILT-IN STARTER VOCABULARY
 // VOCABULARY MANAGEMENT
 // DAILY LEARNING PROGRESS
 // ==============================================
@@ -356,7 +355,289 @@ class LearningStore {
 
   static const String _lastStudyKey = 'lastseen_last_study_date_v1';
 
+  static const String _seededKey = 'lastseen_default_vocab_seeded_v1';
+
   static const List<int> allowedGoals = [5, 10, 15, 20];
+
+  // ============================================
+  // KATALOG KOSAKATA BAWAAN (30 KATA SIAP PAKAI)
+  //
+  // Diisi otomatis satu kali agar Kamus/Library
+  // dan Quiz langsung berjalan lancar.
+  // ============================================
+
+  static const List<StudyWord> defaultVocabulary = [
+    StudyWord(
+      id: 'seed_01',
+      word: 'accomplish',
+      meaning: 'mencapai / menyelesaikan',
+      pronunciation: '/əˈkʌm.plɪʃ/',
+      wordType: 'Verb',
+      exampleEnglish: 'We worked together to accomplish the project on time.',
+      exampleIndonesia: 'Kami bekerja sama untuk menyelesaikan proyek tepat waktu.',
+    ),
+    StudyWord(
+      id: 'seed_02',
+      word: 'accurate',
+      meaning: 'akurat / tepat',
+      pronunciation: '/ˈæk.jʊ.rət/',
+      wordType: 'Adjective',
+      exampleEnglish: 'Please make sure the translation is accurate.',
+      exampleIndonesia: 'Pastikan hasil terjemahannya akurat.',
+    ),
+    StudyWord(
+      id: 'seed_03',
+      word: 'advantage',
+      meaning: 'keuntungan / kelebihan',
+      pronunciation: '/ədˈvæn.tɪdʒ/',
+      wordType: 'Noun',
+      exampleEnglish: 'Learning two languages gives you a big advantage.',
+      exampleIndonesia: 'Mempelajari dua bahasa memberimu kelebihan besar.',
+    ),
+    StudyWord(
+      id: 'seed_04',
+      word: 'appointment',
+      meaning: 'janji temu',
+      pronunciation: '/əˈpɔɪnt.mənt/',
+      wordType: 'Noun',
+      exampleEnglish: 'I have an appointment with my lecturer at ten.',
+      exampleIndonesia: 'Saya memiliki janji temu dengan dosen saya pukul sepuluh.',
+    ),
+    StudyWord(
+      id: 'seed_05',
+      word: 'approach',
+      meaning: 'pendekatan',
+      pronunciation: '/əˈproʊtʃ/',
+      wordType: 'Noun',
+      exampleEnglish: 'We need a simple approach to solve this problem.',
+      exampleIndonesia: 'Kita membutuhkan pendekatan sederhana untuk menyelesaikan masalah ini.',
+    ),
+    StudyWord(
+      id: 'seed_06',
+      word: 'available',
+      meaning: 'tersedia',
+      pronunciation: '/əˈveɪ.lə.bəl/',
+      wordType: 'Adjective',
+      exampleEnglish: 'Offline translation is available after downloading the pack.',
+      exampleIndonesia: 'Terjemahan offline tersedia setelah mengunduh paket bahasa.',
+    ),
+    StudyWord(
+      id: 'seed_07',
+      word: 'benefit',
+      meaning: 'manfaat',
+      pronunciation: '/ˈben.ɪ.fɪt/',
+      wordType: 'Noun',
+      exampleEnglish: 'Reading every day brings many benefits for your vocabulary.',
+      exampleIndonesia: 'Membaca setiap hari membawa banyak manfaat bagi kosakatamu.',
+    ),
+    StudyWord(
+      id: 'seed_08',
+      word: 'boarding pass',
+      meaning: 'tiket naik pesawat',
+      pronunciation: '/ˈbɔːr.dɪŋ pæs/',
+      wordType: 'Noun',
+      exampleEnglish: 'Please show your passport and boarding pass at the gate.',
+      exampleIndonesia: 'Harap tunjukkan paspor dan tiket naik pesawat Anda di gerbang.',
+    ),
+    StudyWord(
+      id: 'seed_09',
+      word: 'challenge',
+      meaning: 'tantangan',
+      pronunciation: '/ˈtʃæl.ɪndʒ/',
+      wordType: 'Noun',
+      exampleEnglish: 'Every challenge helps us grow stronger and smarter.',
+      exampleIndonesia: 'Setiap tantangan membantu kita tumbuh lebih kuat dan cerdas.',
+    ),
+    StudyWord(
+      id: 'seed_10',
+      word: 'collaborate',
+      meaning: 'bekerja sama',
+      pronunciation: '/kəˈlæb.ə.reɪt/',
+      wordType: 'Verb',
+      exampleEnglish: 'Students collaborate to build a mobile application.',
+      exampleIndonesia: 'Para mahasiswa bekerja sama untuk membangun aplikasi seluler.',
+    ),
+    StudyWord(
+      id: 'seed_11',
+      word: 'confident',
+      meaning: 'percaya diri',
+      pronunciation: '/ˈkɑːn.fɪ.dənt/',
+      wordType: 'Adjective',
+      exampleEnglish: 'Daily practice makes you more confident speaking English.',
+      exampleIndonesia: 'Latihan harian membuatmu lebih percaya diri berbicara bahasa Inggris.',
+    ),
+    StudyWord(
+      id: 'seed_12',
+      word: 'consider',
+      meaning: 'mempertimbangkan',
+      pronunciation: '/kənˈsɪd.ər/',
+      wordType: 'Verb',
+      exampleEnglish: 'Please consider all options before making a decision.',
+      exampleIndonesia: 'Harap pertimbangkan semua pilihan sebelum mengambil keputusan.',
+    ),
+    StudyWord(
+      id: 'seed_13',
+      word: 'curious',
+      meaning: 'ingin tahu',
+      pronunciation: '/ˈkjʊr.i.əs/',
+      wordType: 'Adjective',
+      exampleEnglish: 'Stay curious and keep learning new things every day.',
+      exampleIndonesia: 'Tetaplah ingin tahu dan terus belajar hal baru setiap hari.',
+    ),
+    StudyWord(
+      id: 'seed_14',
+      word: 'deadline',
+      meaning: 'tenggat waktu',
+      pronunciation: '/ˈded.laɪn/',
+      wordType: 'Noun',
+      exampleEnglish: 'We submitted the final report before the deadline.',
+      exampleIndonesia: 'Kami mengumpulkan laporan akhir sebelum tenggat waktu.',
+    ),
+    StudyWord(
+      id: 'seed_15',
+      word: 'departure',
+      meaning: 'keberangkatan',
+      pronunciation: '/dɪˈpɑːr.tʃər/',
+      wordType: 'Noun',
+      exampleEnglish: 'Check the departure screen to find your flight gate.',
+      exampleIndonesia: 'Periksa layar keberangkatan untuk menemukan gerbang penerbanganmu.',
+    ),
+    StudyWord(
+      id: 'seed_16',
+      word: 'determine',
+      meaning: 'menentukan',
+      pronunciation: '/dɪˈtɜːr.mɪn/',
+      wordType: 'Verb',
+      exampleEnglish: 'Your daily habits determine your long-term progress.',
+      exampleIndonesia: 'Kebiasaan harianmu menentukan kemajuan jangka panjangmu.',
+    ),
+    StudyWord(
+      id: 'seed_17',
+      word: 'develop',
+      meaning: 'mengembangkan',
+      pronunciation: '/dɪˈvel.əp/',
+      wordType: 'Verb',
+      exampleEnglish: 'Our team wants to develop a helpful visual translator.',
+      exampleIndonesia: 'Tim kami ingin mengembangkan penerjemah visual yang bermanfaat.',
+    ),
+    StudyWord(
+      id: 'seed_18',
+      word: 'efficient',
+      meaning: 'efisien / hemat waktu',
+      pronunciation: '/ɪˈfɪʃ.ənt/',
+      wordType: 'Adjective',
+      exampleEnglish: 'Scanning signs with a camera is fast and efficient.',
+      exampleIndonesia: 'Memindai papan petunjuk dengan kamera terasa cepat dan efisien.',
+    ),
+    StudyWord(
+      id: 'seed_19',
+      word: 'emergency',
+      meaning: 'keadaan darurat',
+      pronunciation: '/ɪˈmɜːr.dʒən.si/',
+      wordType: 'Noun',
+      exampleEnglish: 'Use the nearest exit in case of an emergency.',
+      exampleIndonesia: 'Gunakan pintu keluar terdekat jika terjadi keadaan darurat.',
+    ),
+    StudyWord(
+      id: 'seed_20',
+      word: 'encourage',
+      meaning: 'mendorong / menyemangati',
+      pronunciation: '/ɪnˈkɜːr.ɪdʒ/',
+      wordType: 'Verb',
+      exampleEnglish: 'Teachers encourage students to ask thoughtful questions.',
+      exampleIndonesia: 'Guru mendorong siswa untuk mengajukan pertanyaan yang bermakna.',
+    ),
+    StudyWord(
+      id: 'seed_21',
+      word: 'essential',
+      meaning: 'sangat penting',
+      pronunciation: '/ɪˈsen.ʃəl/',
+      wordType: 'Adjective',
+      exampleEnglish: 'Good communication is essential for teamwork.',
+      exampleIndonesia: 'Komunikasi yang baik sangat penting untuk kerja tim.',
+    ),
+    StudyWord(
+      id: 'seed_22',
+      word: 'experience',
+      meaning: 'pengalaman',
+      pronunciation: '/ɪkˈspɪr.i.əns/',
+      wordType: 'Noun',
+      exampleEnglish: 'Traveling abroad was an unforgettable experience.',
+      exampleIndonesia: 'Bepergian ke luar negeri adalah pengalaman yang tak terlupakan.',
+    ),
+    StudyWord(
+      id: 'seed_23',
+      word: 'focus',
+      meaning: 'fokus / memusatkan perhatian',
+      pronunciation: '/ˈfoʊ.kəs/',
+      wordType: 'Verb',
+      exampleEnglish: 'Try to focus on five new words each morning.',
+      exampleIndonesia: 'Cobalah fokus pada lima kata baru setiap pagi.',
+    ),
+    StudyWord(
+      id: 'seed_24',
+      word: 'improve',
+      meaning: 'meningkatkan',
+      pronunciation: '/ɪmˈpruːv/',
+      wordType: 'Verb',
+      exampleEnglish: 'Short quizzes help improve your memory quickly.',
+      exampleIndonesia: 'Kuis singkat membantu meningkatkan daya ingatmu dengan cepat.',
+    ),
+    StudyWord(
+      id: 'seed_25',
+      word: 'knowledge',
+      meaning: 'pengetahuan',
+      pronunciation: '/ˈnɑː.lɪdʒ/',
+      wordType: 'Noun',
+      exampleEnglish: 'Sharing knowledge makes the whole community stronger.',
+      exampleIndonesia: 'Berbagi pengetahuan membuat seluruh komunitas lebih kuat.',
+    ),
+    StudyWord(
+      id: 'seed_26',
+      word: 'opportunity',
+      meaning: 'kesempatan / peluang',
+      pronunciation: '/ˌɑː.pərˈtuː.nə.ti/',
+      wordType: 'Noun',
+      exampleEnglish: 'This exhibition is a great opportunity to show our work.',
+      exampleIndonesia: 'Pameran ini adalah kesempatan besar untuk menampilkan karya kami.',
+    ),
+    StudyWord(
+      id: 'seed_27',
+      word: 'reliable',
+      meaning: 'dapat diandalkan',
+      pronunciation: '/rɪˈlaɪ.ə.bəl/',
+      wordType: 'Adjective',
+      exampleEnglish: 'An offline dictionary is reliable when there is no signal.',
+      exampleIndonesia: 'Kamus offline dapat diandalkan saat tidak ada sinyal.',
+    ),
+    StudyWord(
+      id: 'seed_28',
+      word: 'research',
+      meaning: 'penelitian / riset',
+      pronunciation: '/rɪˈsɜːrtʃ/',
+      wordType: 'Noun',
+      exampleEnglish: 'She spent months doing research on machine translation.',
+      exampleIndonesia: 'Ia menghabiskan berbulan-bulan melakukan penelitian tentang penerjemahan mesin.',
+    ),
+    StudyWord(
+      id: 'seed_29',
+      word: 'schedule',
+      meaning: 'jadwal',
+      pronunciation: '/ˈskedʒ.uːl/',
+      wordType: 'Noun',
+      exampleEnglish: 'Let us check the train schedule before leaving.',
+      exampleIndonesia: 'Mari kita periksa jadwal kereta sebelum berangkat.',
+    ),
+    StudyWord(
+      id: 'seed_30',
+      word: 'solution',
+      meaning: 'solusi / penyelesaian',
+      pronunciation: '/səˈluː.ʃən/',
+      wordType: 'Noun',
+      exampleEnglish: 'Together they found a practical solution for the bug.',
+      exampleIndonesia: 'Bersama-sama mereka menemukan solusi praktis untuk bug tersebut.',
+    ),
+  ];
 
   // ============================================
   // DATA CHANGE NOTIFICATION
@@ -550,8 +831,42 @@ class LearningStore {
   static Future<void> clearAllWords() {
     return _runExclusive<void>(() async {
       await _writeWords(const []);
+      await _prefs.setBool(_seededKey, true);
       await _prefs.setString(_todayIdsKey, '[]');
       _notifyChanged();
+    });
+  }
+
+  // ============================================
+  // PULIHKAN KOSAKATA BAWAAN (TANPA DUPLIKAT)
+  // ============================================
+
+  static Future<int> restoreDefaultVocabulary() {
+    return _runExclusive<int>(() async {
+      final words = await _readWords();
+      var added = 0;
+
+      for (final starter in defaultVocabulary) {
+        final existsById = words.any((existing) => existing.id == starter.id);
+        final existsByPair = _hasDuplicate(
+          words,
+          word: starter.word,
+          meaning: starter.meaning,
+        );
+
+        if (!existsById && !existsByPair) {
+          words.add(starter);
+          added++;
+        }
+      }
+
+      if (added > 0) {
+        await _writeWords(words);
+        _notifyChanged();
+      }
+
+      await _prefs.setBool(_seededKey, true);
+      return added;
     });
   }
 
@@ -600,47 +915,59 @@ class LearningStore {
   // ============================================
   // MEMBACA KOSAKATA
   //
-  // Jika belum pernah menyimpan data,
-  // hasilnya adalah list kosong.
-  //
-  // Tidak menggunakan data dummy.
+  // Pada pemakaian pertama, mengisi katalog
+  // kosakata bawaan agar Kamus & Quiz siap pakai.
   // ============================================
 
   static Future<List<StudyWord>> _readWords() async {
     final raw = await _prefs.getString(_wordsKey) ?? '[]';
-
-    if (raw.trim().isEmpty) {
-      return [];
-    }
-
-    final decoded = jsonDecode(raw);
-
-    if (decoded is! List) {
-      throw const FormatException('Format penyimpanan kosakata tidak valid.');
-    }
-
     final words = <StudyWord>[];
 
-    for (final item in decoded) {
-      if (item is! Map) {
-        throw const FormatException('Data kosakata tidak valid.');
+    if (raw.trim().isNotEmpty) {
+      final decoded = jsonDecode(raw);
+
+      if (decoded is! List) {
+        throw const FormatException('Format penyimpanan kosakata tidak valid.');
       }
 
-      final word = StudyWord.fromJson(Map<String, dynamic>.from(item));
+      for (final item in decoded) {
+        if (item is! Map) {
+          throw const FormatException('Data kosakata tidak valid.');
+        }
 
-      // Jangan menghapus data rusak secara diam-diam.
-      // Berikan error agar halaman dapat menampilkan
-      // opsi muat ulang atau pemulihan.
+        final word = StudyWord.fromJson(Map<String, dynamic>.from(item));
 
-      if (word.id.trim().isEmpty ||
-          word.word.trim().isEmpty ||
-          word.meaning.trim().isEmpty) {
-        throw const FormatException(
-          'Terdapat informasi kosakata yang tidak lengkap.',
+        if (word.id.trim().isEmpty ||
+            word.word.trim().isEmpty ||
+            word.meaning.trim().isEmpty) {
+          throw const FormatException(
+            'Terdapat informasi kosakata yang tidak lengkap.',
+          );
+        }
+
+        words.add(word);
+      }
+    }
+
+    final seeded = await _prefs.getBool(_seededKey) ?? false;
+    if (!seeded) {
+      var changed = false;
+      for (final starter in defaultVocabulary) {
+        final existsById = words.any((existing) => existing.id == starter.id);
+        final existsByPair = _hasDuplicate(
+          words,
+          word: starter.word,
+          meaning: starter.meaning,
         );
+        if (!existsById && !existsByPair) {
+          words.add(starter);
+          changed = true;
+        }
       }
-
-      words.add(word);
+      if (changed) {
+        await _writeWords(words);
+      }
+      await _prefs.setBool(_seededKey, true);
     }
 
     return words;
@@ -1101,8 +1428,6 @@ class LearningStore {
   // 1. Perlu review.
   // 2. Kosakata baru.
   // 3. Kosakata dikuasai jika diminta.
-  //
-  // Tidak menghasilkan kosakata tambahan.
   // ============================================
 
   static Future<List<StudyWord>> getStudyQueue({
@@ -1214,10 +1539,6 @@ class LearningStore {
       await _prefs.setString(_todayIdsKey, jsonEncode(todayIds.toList()));
     }
 
-    // Tetap periksa streak meskipun ID sudah
-    // tercatat, untuk membantu pemulihan
-    // apabila penyimpanan sebelumnya terputus.
-
     await _updateStreak(today);
 
     return isNewActivity;
@@ -1245,9 +1566,6 @@ class LearningStore {
 
       final index = words.indexWhere((word) => word.id == id);
 
-      // Jangan membuat aktivitas fiktif
-      // untuk kosakata yang tidak tersedia.
-
       if (index < 0) {
         return;
       }
@@ -1264,15 +1582,9 @@ class LearningStore {
         await _writeWords(words);
       }
 
-      // Dipanggil setelah pengguna benar-benar
-      // memberikan jawaban atau penilaian
-      // pada sesi latihan.
-
       try {
         await _recordStudyActivity(id, today);
       } finally {
-        // Muat ulang UI apabila terdapat
-        // perubahan data yang sudah terjadi.
         _notifyChanged();
       }
     });
@@ -1351,9 +1663,6 @@ class LearningStore {
 
     final difference = _daysBetween(lastStudy, today);
 
-    // Streak masih aktif apabila pengguna
-    // belajar hari ini atau kemarin.
-
     if (difference == 0 || difference == 1) {
       return storedStreak;
     }
@@ -1423,16 +1732,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
     builder: (sheetContext) {
-      // ==========================================
-      // TEMA AKTIF
-      //
-      // Mengambil warna berdasarkan tema aplikasi
-      // melalui context pada modal bottom sheet.
-      //
-      // Tidak lagi menggunakan warna Light Mode
-      // yang ditulis secara langsung.
-      // ==========================================
-
       final colors = sheetContext.appColors;
 
       return SafeArea(
@@ -1449,10 +1748,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // ==============================
-                // MODAL HANDLE
-                // ==============================
-
                 Center(
                   child: Container(
                     height: 5,
@@ -1466,9 +1761,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
 
                 const SizedBox(height: 22),
 
-                // ==============================
-                // TITLE
-                // ==============================
                 Text(
                   'Tentukan target belajarmu',
                   style: TextStyle(
@@ -1480,9 +1772,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
 
                 const SizedBox(height: 8),
 
-                // ==============================
-                // DESCRIPTION
-                // ==============================
                 Text(
                   'Pilih jumlah kosakata yang ingin kamu '
                   'pelajari setiap hari. Kamu cukup '
@@ -1496,9 +1785,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
 
                 const SizedBox(height: 20),
 
-                // ==============================
-                // DAILY GOAL OPTIONS
-                // ==============================
                 ...options.map((option) {
                   final (value, name, description, icon) = option;
 
@@ -1520,10 +1806,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
                           ),
                           child: Row(
                             children: [
-                              // ==================
-                              // ICON
-                              // ==================
-
                               Container(
                                 width: 45,
                                 height: 45,
@@ -1536,9 +1818,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
 
                               const SizedBox(width: 12),
 
-                              // ==================
-                              // TEXT
-                              // ==================
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1561,9 +1840,6 @@ Future<int?> showDailyGoalPicker(BuildContext context) {
                                 ),
                               ),
 
-                              // ==================
-                              // CHEVRON
-                              // ==================
                               Icon(
                                 Icons.chevron_right_rounded,
                                 color: colors.muted,

@@ -1,12 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../nav.dart';
 import '../services/learning_store.dart';
+import '../services/offline_ai_service.dart';
 import '../services/pdf_history_store.dart';
 import '../services/quiz_history_store.dart';
 import '../services/settings_store.dart';
@@ -18,7 +19,8 @@ import '../widgets/bottom_nav.dart';
 // LASTSEEN - PENGATURAN
 //
 // Fitur:
-// - Paket Bahasa Offline untuk Terjemahan Tanpa Jaringan
+// - Paket Bahasa Offline (Unduh / Hapus On-Device)
+// - Mode Terjemahan Hibrida (Online / Offline / Auto)
 // - Tema Tampilan (Terang / Gelap)
 // - Bahasa Aplikasi (Indonesia / English)
 // - Pengingat Belajar (Jadwal Jam & Hari)
@@ -140,6 +142,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     LearningStore.changes.removeListener(_onStoreChanged);
     PdfHistoryStore.changes.removeListener(_onStoreChanged);
     QuizHistoryStore.changes.removeListener(_onStoreChanged);
+    SettingsStore.notifier.removeListener(_onSettingsChanged);
     _reloadGeneration++;
     ++_audioSession;
     _reloadTimer?.cancel();
@@ -158,8 +161,9 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         !_foreground ||
         _busy ||
         _sheetOpen ||
-        ModalRoute.of(context)?.isCurrent == false)
+        ModalRoute.of(context)?.isCurrent == false) {
       return null;
+    }
     _sheetOpen = true;
     try {
       return await showModalBottomSheet<T>(
@@ -199,6 +203,16 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           (current) => current.copyWith(defaultEnglishToIndonesian: true),
         );
       }
+
+      // Sinkronkan status paket bahasa offline yang benar-benar ada di HP.
+      if (!kIsWeb) {
+        try {
+          await OfflineAiService.syncDownloadedCodes();
+        } catch (error) {
+          debugPrint('Gagal menyinkronkan paket bahasa offline: $error');
+        }
+      }
+
       // Kegagalan membaca PDF tidak menghalangi pengaturan lain.
       int pdfCount = 0;
       String pdfSize = '0 B';
@@ -249,6 +263,22 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     return _tr(
       '$_pdfCount PDF • $_pdfStorageSize',
       '$_pdfCount PDFs • $_pdfStorageSize',
+    );
+  }
+
+  bool get _isOfflinePackComplete => _settings.downloadedPackCount >= 2;
+
+  String get _offlinePackSubtitle {
+    if (kIsWeb) return _tr('Tidak tersedia di web', 'Unavailable on web');
+    if (_isOfflinePackComplete) {
+      return _tr(
+        'Siap digunakan tanpa internet (~${_settings.downloadedPackSizeMb} MB)',
+        'Ready for offline use (~${_settings.downloadedPackSizeMb} MB)',
+      );
+    }
+    return _tr(
+      'Bahasa Inggris bawaan aktif • Unduh Bahasa Indonesia',
+      'English built-in • Download Indonesian pack',
     );
   }
 
@@ -336,8 +366,9 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         _speakingTest ||
         !_tabVisible ||
         !_foreground ||
-        !_sheetOpen)
+        !_sheetOpen) {
       return;
+    }
     final session = ++_audioSession;
     setState(() => _speakingTest = true);
     onStateChanged?.call();
@@ -393,13 +424,106 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     if (_busy) return;
     _triggerHaptic();
 
+    // Sinkronkan terlebih dahulu sebelum menampilkan sheet
+    if (!kIsWeb) {
+      try {
+        await OfflineAiService.syncDownloadedCodes();
+        if (mounted) {
+          setState(() => _settings = SettingsStore.notifier.value);
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+
+    final processingCodes = <String>{};
+
     await _showSettingsSheet<void>(
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
-            final packs = _settings.offlinePacks;
-            final installedCount = _settings.downloadedPackCount;
-            final totalMb = _settings.downloadedPackSizeMb;
+            final currentSettings = SettingsStore.notifier.value;
+            final packs = currentSettings.offlinePacks;
+            final installedCount = currentSettings.downloadedPackCount;
+            final totalMb = currentSettings.downloadedPackSizeMb;
+            final ready = installedCount >= 2;
+
+            Future<void> handlePackAction(OfflineLanguagePack pack) async {
+              if (kIsWeb ||
+                  pack.code == 'en' ||
+                  processingCodes.contains(pack.code)) {
+                return;
+              }
+              _triggerHaptic();
+
+              setSheetState(() => processingCodes.add(pack.code));
+              try {
+                if (pack.downloaded) {
+                  final ok = await OfflineAiService.deleteLanguage(pack.code);
+                  if (mounted) {
+                    setState(() => _settings = SettingsStore.notifier.value);
+                  }
+                  if (sheetContext.mounted) setSheetState(() {});
+                  _showSnack(
+                    ok
+                        ? _tr(
+                            'Paket ${pack.displayName(currentSettings.appLanguage)} dihapus.',
+                            '${pack.displayName(currentSettings.appLanguage)} pack deleted.',
+                          )
+                        : _tr(
+                            'Gagal menghapus paket bahasa.',
+                            'Failed to delete language pack.',
+                          ),
+                    isError: !ok,
+                  );
+                } else {
+                  final wifiOnly = currentSettings.downloadOverWifiOnly;
+                  final ok = await OfflineAiService.downloadLanguage(
+                    pack.code,
+                    wifiOnly: wifiOnly,
+                  );
+                  if (mounted) {
+                    setState(() => _settings = SettingsStore.notifier.value);
+                  }
+                  if (sheetContext.mounted) setSheetState(() {});
+
+                  if (ok) {
+                    _showSnack(
+                      _tr(
+                        'Paket ${pack.displayName(currentSettings.appLanguage)} berhasil diunduh.',
+                        '${pack.displayName(currentSettings.appLanguage)} pack downloaded.',
+                      ),
+                    );
+                  } else {
+                    _showSnack(
+                      wifiOnly
+                          ? _tr(
+                              'Gagal mengunduh. Pastikan terhubung Wi-Fi atau matikan opsi "Hanya lewat Wi-Fi".',
+                              'Download failed. Connect to Wi-Fi or turn off "Wi-Fi only".',
+                            )
+                          : _tr(
+                              'Gagal mengunduh paket bahasa. Periksa koneksi internet Anda.',
+                              'Failed to download language pack. Check your internet connection.',
+                            ),
+                      isError: true,
+                    );
+                  }
+                }
+              } catch (e) {
+                debugPrint('Error operasi paket bahasa ${pack.code}: $e');
+                _showSnack(
+                  _tr(
+                    'Terjadi kesalahan saat memproses paket bahasa.',
+                    'An error occurred while processing the language pack.',
+                  ),
+                  isError: true,
+                );
+              } finally {
+                if (sheetContext.mounted) {
+                  setSheetState(() => processingCodes.remove(pack.code));
+                }
+              }
+            }
 
             return _SheetContainer(
               surface: _surface,
@@ -408,8 +532,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
               border: _border,
               title: _tr('Paket bahasa offline', 'Offline language packs'),
               subtitle: _tr(
-                'Model bahasa belum tersedia. Unduhan akan diaktifkan setelah model terhubung.',
-                'Language models are not available yet. Downloads will be enabled after integration.',
+                'Bahasa Inggris sudah tertanam sebagai bahasa dasar. Unduh paket Bahasa Indonesia agar terjemahan teks, scan OCR, dan PDF digital tetap berjalan tanpa internet.',
+                'English is built in as the base language. Download the Indonesian pack so text translation, OCR scan, and digital PDF work without internet.',
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -429,15 +553,22 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               width: 38,
                               height: 38,
                               decoration: BoxDecoration(
-                                color: _badgeBg(
-                                  AppColors.lightSuccessBackground,
-                                  AppColors.darkSuccessBackground,
-                                ),
+                                color: ready
+                                    ? _badgeBg(
+                                        AppColors.lightSuccessBackground,
+                                        AppColors.darkSuccessBackground,
+                                      )
+                                    : _badgeBg(
+                                        AppColors.lightWarningBackground,
+                                        AppColors.darkWarningBackground,
+                                      ),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Icon(
-                                Icons.offline_pin_rounded,
-                                color: green,
+                                ready
+                                    ? Icons.offline_pin_rounded
+                                    : Icons.cloud_download_outlined,
+                                color: ready ? green : orange,
                                 size: 20,
                               ),
                             ),
@@ -448,8 +579,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                 children: [
                                   Text(
                                     _tr(
-                                      '$installedCount paket terpasang ($totalMb MB)',
-                                      '$installedCount packs installed ($totalMb MB)',
+                                      '$installedCount/2 paket terpasang (~$totalMb MB)',
+                                      '$installedCount/2 packs installed (~$totalMb MB)',
                                     ),
                                     style: TextStyle(
                                       color: _ink,
@@ -459,13 +590,21 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    _tr(
-                                      'Model bahasa belum tersedia',
-                                      'Language models not available yet',
-                                    ),
+                                    ready
+                                        ? _tr(
+                                            'Mode Offline siap digunakan tanpa internet',
+                                            'Offline Mode is ready to use without internet',
+                                          )
+                                        : _tr(
+                                            'Unduh Bahasa Indonesia agar Mode Offline aktif',
+                                            'Download Indonesian to enable Offline Mode',
+                                          ),
                                     style: TextStyle(
-                                      color: _muted,
+                                      color: ready ? green : _muted,
                                       fontSize: 12,
+                                      fontWeight: ready
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
                                     ),
                                   ),
                                 ],
@@ -490,15 +629,19 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               ),
                             ),
                             Switch(
-                              value: _settings.downloadOverWifiOnly,
-                              onChanged: (val) async {
-                                await _updateSetting(
-                                  (s) => s.copyWith(downloadOverWifiOnly: val),
-                                );
-                                if (sheetContext.mounted) {
-                                  setSheetState(() {});
-                                }
-                              },
+                              value: currentSettings.downloadOverWifiOnly,
+                              onChanged: processingCodes.isNotEmpty
+                                  ? null
+                                  : (val) async {
+                                      await _updateSetting(
+                                        (s) => s.copyWith(
+                                          downloadOverWifiOnly: val,
+                                        ),
+                                      );
+                                      if (sheetContext.mounted) {
+                                        setSheetState(() {});
+                                      }
+                                    },
                               activeThumbColor: AppColors.white,
                               activeTrackColor: colors.brandPrimary,
                               inactiveThumbColor: AppColors.white,
@@ -516,6 +659,9 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 14),
                   ...packs.map((pack) {
+                    final isWorking = processingCodes.contains(pack.code);
+                    final isBasePack = pack.code == 'en';
+
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Container(
@@ -524,88 +670,214 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                           color: _surfaceSoft,
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(
-                            color: pack.downloaded
+                            color: (pack.downloaded || isBasePack)
                                 ? green.withValues(alpha: 0.45)
                                 : _border,
                           ),
                         ),
-                        child: Column(
+                        child: Row(
                           children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 42,
-                                  height: 42,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: pack.downloaded
-                                        ? _badgeBg(
-                                            AppColors.lightSuccessBackground,
-                                            AppColors.darkSuccessBackground,
-                                          )
-                                        : _badgeBg(
-                                            AppColors.lightSelected,
-                                            AppColors.darkSelected,
-                                          ),
-                                    borderRadius: BorderRadius.circular(13),
-                                  ),
-                                  child: Text(
-                                    pack.code.toUpperCase(),
+                            Container(
+                              width: 42,
+                              height: 42,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: (pack.downloaded || isBasePack)
+                                    ? _badgeBg(
+                                        AppColors.lightSuccessBackground,
+                                        AppColors.darkSuccessBackground,
+                                      )
+                                    : _badgeBg(
+                                        AppColors.lightSelected,
+                                        AppColors.darkSelected,
+                                      ),
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                              child: Text(
+                                pack.code.toUpperCase(),
+                                style: TextStyle(
+                                  color: (pack.downloaded || isBasePack)
+                                      ? green
+                                      : primary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    pack.displayName(
+                                      currentSettings.appLanguage,
+                                    ),
                                     style: TextStyle(
-                                      color: pack.downloaded ? green : primary,
-                                      fontSize: 12,
+                                      color: _ink,
+                                      fontSize: 14,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        pack.displayName(_settings.appLanguage),
-                                        style: TextStyle(
-                                          color: _ink,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        pack.nativeName,
-                                        style: TextStyle(
-                                          color: _muted,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                ElevatedButton.icon(
-                                  onPressed: null,
-                                  icon: const Icon(
-                                    Icons.download_rounded,
-                                    size: 16,
-                                  ),
-                                  label: Text(
-                                    _tr('Belum tersedia', 'Unavailable'),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    elevation: 0,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 8,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    isBasePack
+                                        ? _tr(
+                                            'Bahasa dasar bawaan (tidak perlu diunduh)',
+                                            'Built-in base language (no download needed)',
+                                          )
+                                        : pack.downloaded
+                                        ? _tr(
+                                            'Terunduh (EN–ID) • ~${pack.sizeMb} MB',
+                                            'Downloaded (EN–ID) • ~${pack.sizeMb} MB',
+                                          )
+                                        : _tr(
+                                            'Bundel EN–ID • ~${pack.sizeMb} MB',
+                                            'EN–ID bundle • ~${pack.sizeMb} MB',
+                                          ),
+                                    style: TextStyle(
+                                      color: (pack.downloaded || isBasePack)
+                                          ? green
+                                          : _muted,
+                                      fontSize: 12,
+                                      fontWeight:
+                                          (pack.downloaded || isBasePack)
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 8),
+                            if (kIsWeb)
+                              OutlinedButton(
+                                onPressed: null,
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                child: Text(_tr('Android', 'Android')),
+                              )
+                            else if (isBasePack)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _badgeBg(
+                                    AppColors.lightSuccessBackground,
+                                    AppColors.darkSuccessBackground,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.check_circle_rounded,
+                                      color: green,
+                                      size: 15,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _tr('Bawaan', 'Built-in'),
+                                      style: TextStyle(
+                                        color: green,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else if (pack.downloaded)
+                              OutlinedButton.icon(
+                                onPressed: isWorking
+                                    ? null
+                                    : () => handlePackAction(pack),
+                                icon: isWorking
+                                    ? SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: red,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 16,
+                                      ),
+                                label: Text(
+                                  isWorking
+                                      ? _tr('Menghapus...', 'Deleting...')
+                                      : _tr('Hapus', 'Delete'),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: red,
+                                  side: BorderSide(
+                                    color: red.withValues(alpha: 0.45),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                              )
+                            else
+                              ElevatedButton.icon(
+                                onPressed: isWorking
+                                    ? null
+                                    : () => handlePackAction(pack),
+                                icon: isWorking
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: AppColors.white,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.download_rounded,
+                                        size: 16,
+                                      ),
+                                label: Text(
+                                  isWorking
+                                      ? _tr('Mengunduh...', 'Downloading...')
+                                      : _tr('Unduh', 'Download'),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: colors.brandPrimary,
+                                  foregroundColor: AppColors.white,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1156,13 +1428,33 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
   }
 
   // ==========================================
-  // MODAL: ARAH BAHASA BAWAAN
+  // MODAL: MODE TERJEMAHAN (ONLINE / OFFLINE / AUTO)
   // ==========================================
 
   String _modeLabel(TranslationMode mode) => switch (mode) {
     TranslationMode.online => 'Online',
     TranslationMode.offline => 'Offline',
-    TranslationMode.automatic => 'Auto',
+    TranslationMode.automatic => _tr('Otomatis', 'Auto'),
+  };
+
+  String _modeSubtitle(TranslationMode mode) => switch (mode) {
+    TranslationMode.online => _tr(
+      'Server cloud GPU (YOLOv8n, TrOCR, MarianMT)',
+      'Cloud GPU server (YOLOv8n, TrOCR, MarianMT)',
+    ),
+    TranslationMode.offline => _isOfflinePackComplete
+        ? _tr(
+            'Aktif di perangkat tanpa internet',
+            'Active on-device without internet',
+          )
+        : _tr(
+            'Unduh paket Bahasa Indonesia terlebih dahulu',
+            'Download Indonesian pack first',
+          ),
+    TranslationMode.automatic => _tr(
+      'Prioritas cloud, otomatis offline saat tanpa sinyal',
+      'Cloud first, auto-fallback offline when disconnected',
+    ),
   };
 
   Future<void> _openTranslationModeSheet() async {
@@ -1174,24 +1466,24 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         border: _border,
         title: _tr('Mode terjemahan', 'Translation mode'),
         subtitle: _tr(
-          'Preferensi saja. Model dan API belum terintegrasi.',
-          'Preference only. Models and API are not integrated yet.',
+          'Pilih bagaimana LastSeen memproses terjemahan teks, scan kamera, dan PDF.',
+          'Choose how LastSeen processes text, camera scan, and PDF translation.',
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: TranslationMode.values.map((mode) {
             final description = switch (mode) {
               TranslationMode.online => _tr(
-                'Menggunakan API setelah tersedia',
-                'Use API when available',
+                'Selalu gunakan server cloud GPU (YOLOv8n, TrOCR, MarianMT)',
+                'Always use cloud GPU server (YOLOv8n, TrOCR, MarianMT)',
               ),
               TranslationMode.offline => _tr(
-                'Menggunakan model lokal setelah tersedia',
-                'Use local model when available',
+                'Proses lokal 100% tanpa internet (wajib unduh paket Bahasa Indonesia)',
+                'Process 100% locally without internet (requires Indonesian pack)',
               ),
               TranslationMode.automatic => _tr(
-                'Utamakan model lokal jika tersedia',
-                'Prefer local model when available',
+                'Utamakan server cloud, otomatis beralih offline jika tanpa sinyal',
+                'Prefer cloud server, automatically switch offline when disconnected',
               ),
             };
             return Padding(
@@ -1218,7 +1510,22 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       ),
     );
     if (!mounted || selected == null) return;
-    await _updateSetting((s) => s.copyWith(translationMode: selected));
+
+    final warning =
+        selected == TranslationMode.offline && !_isOfflinePackComplete
+        ? _tr(
+            'Mode Offline aktif. Unduh paket Bahasa Indonesia terlebih dahulu.',
+            'Offline Mode enabled. Download Indonesian pack first.',
+          )
+        : _tr(
+            'Mode terjemahan diubah ke ${_modeLabel(selected)}.',
+            'Translation mode changed to ${_modeLabel(selected)}.',
+          );
+
+    await _updateSetting(
+      (s) => s.copyWith(translationMode: selected),
+      feedback: warning,
+    );
   }
 
   // ==========================================
@@ -1474,8 +1781,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           border: _border,
           title: _tr('Ringkasan data lokal', 'Local storage summary'),
           subtitle: _tr(
-            'Library dan Smart Learning menggunakan koleksi kosakata yang sama. Salinan PDF disimpan lokal. Model offline belum tersedia.',
-            'Library and Smart Learning share one vocabulary collection. PDF copies are stored locally. Offline models are unavailable.',
+            'Kosakata, riwayat Quiz, salinan PDF, dan paket bahasa offline disimpan secara lokal pada perangkat ini.',
+            'Vocabulary, Quiz history, PDF copies, and offline language packs are stored locally on this device.',
           ),
           child: Container(
             padding: const EdgeInsets.all(18),
@@ -1489,7 +1796,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                 _summaryRow(
                   label: _tr('Paket bahasa offline', 'Offline language packs'),
                   value:
-                      '${_settings.downloadedPackCount} (${_settings.downloadedPackSizeMb} MB)',
+                      '${_settings.downloadedPackCount}/2 (~${_settings.downloadedPackSizeMb} MB)',
                   valueColor: green,
                 ),
                 Divider(height: 22, color: _border),
@@ -1588,20 +1895,20 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
         Icons.document_scanner_outlined,
         primary,
         _badgeBg(AppColors.lightSelected, AppColors.darkSelected),
-        _tr('1. Pindai Teks dengan Kamera', '1. Scan Text with Camera'),
+        _tr('1. Pindai Teks, Foto & PDF', '1. Scan Text, Photos & PDFs'),
         _tr(
-          'Gunakan tab Scan untuk membaca teks bahasa Inggris secara langsung atau dari foto galeri.',
-          'Use the Scan tab to capture text directly with your camera or from your gallery.',
+          'Gunakan tab Scan untuk menerjemahkan teks langsung lewat kamera AR, foto galeri, maupun dokumen PDF.',
+          'Use the Scan tab to translate live camera AR text, gallery photos, and PDF documents.',
         ),
       ),
       (
         Icons.offline_pin_outlined,
         purple,
         _badgeBg(AppColors.lightInfoBackground, AppColors.darkInfoBackground),
-        _tr('2. Terjemahkan & Mode Offline', '2. Translate & Offline Mode'),
+        _tr('2. Mode Online & Offline', '2. Online & Offline Mode'),
         _tr(
-          'Penerjemahan offline menunggu integrasi model bahasa.',
-          'Offline translation requires language model integration.',
+          'Unduh paket Bahasa Indonesia di Pengaturan agar terjemahan tetap berjalan otomatis saat tanpa koneksi internet.',
+          'Download the Indonesian pack in Settings so translation keeps working even without internet.',
         ),
       ),
       (
@@ -1612,12 +1919,12 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
           AppColors.darkSuccessBackground,
         ),
         _tr(
-          '3. Latih dengan Flashcard & Quiz',
-          '3. Practice with Flashcards & Quiz',
+          '3. Latih dengan Library & Quiz Offline',
+          '3. Practice with Offline Library & Quiz',
         ),
         _tr(
-          'Pantau target kosakata di tab Learn. Jadwal pengingat dapat disimpan, tetapi notifikasi belum tersedia.',
-          'Track your vocabulary goal in Learn. Reminder schedules can be saved, but notifications are unavailable.',
+          'Simpan kosakata hasil scan lalu latih lewat Flashcard Review dan Quiz di tab Learn kapan saja tanpa internet.',
+          'Save scanned vocabulary and practice with Flashcard Review and Quiz in the Learn tab anytime offline.',
         ),
       ),
     ];
@@ -1721,14 +2028,14 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _PrivacyBullet(
-                  icon: Icons.camera_enhance_outlined,
+                  icon: Icons.cloud_done_outlined,
                   title: _tr(
-                    'OCR berjalan di perangkat',
-                    'On-device OCR processing',
+                    'Mode Online (Server GPU Aman)',
+                    'Online Mode (Secure GPU Server)',
                   ),
                   description: _tr(
-                    'Pemindaian teks kamera menggunakan Google ML Kit di perangkat.',
-                    'Camera text scanning runs on-device via Google ML Kit.',
+                    'Pada Mode Online, citra dan teks dikirim via HTTPS ke server AI (YOLOv8n, TrOCR, MarianMT) hanya untuk inferensi sementara dan tidak disimpan.',
+                    'In Online Mode, images and text are sent over HTTPS to the AI server solely for temporary inference and are never stored.',
                   ),
                   ink: _ink,
                   muted: _muted,
@@ -1739,14 +2046,14 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 14),
                 _PrivacyBullet(
-                  icon: Icons.storage_rounded,
+                  icon: Icons.offline_pin_outlined,
                   title: _tr(
-                    'Data belajar & paket offline lokal',
-                    'Local study data & offline packs',
+                    'Mode Offline & Data Belajar Lokal',
+                    'Offline Mode & Local Study Data',
                   ),
                   description: _tr(
-                    'Target harian, jadwal pengingat, dan kosakata disimpan lokal. Model offline belum tersedia.',
-                    'Daily goals, reminder schedules, and vocabulary are stored locally. Offline models are unavailable.',
+                    'Saat Mode Offline aktif, terjemahan, OCR, ekstraksi PDF digital, kosakata, dan Quiz berjalan 100% di dalam perangkat tanpa internet.',
+                    'In Offline Mode, translation, OCR, digital PDF extraction, vocabulary, and Quizzes run 100% on-device without internet.',
                   ),
                   ink: _ink,
                   muted: _muted,
@@ -1842,8 +2149,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     final confirmed = await _confirmAction(
       title: _tr('Kembalikan pengaturan awal?', 'Restore default settings?'),
       description: _tr(
-        'Profil, tema, bahasa aplikasi, jadwal pengingat, dan kecepatan suara akan dikembalikan ke bawaan. Kosakata tidak dihapus.',
-        'Profile, theme, app language, reminder schedule, and voice speed will be reset to defaults. Vocabulary is not deleted.',
+        'Profil, tema, bahasa aplikasi, jadwal pengingat, dan kecepatan suara akan dikembalikan ke bawaan. Kosakata dan paket bahasa terunduh tidak dihapus.',
+        'Profile, theme, app language, reminder schedule, and voice speed will be reset to defaults. Vocabulary and downloaded language packs remain intact.',
       ),
       confirmLabel: _tr('Reset pengaturan', 'Reset settings'),
       confirmColor: colors.brandPrimary,
@@ -1853,10 +2160,15 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
 
     setState(() => _busy = true);
     try {
-      final reset = await SettingsStore.reset();
+      await SettingsStore.reset();
+      if (!kIsWeb) {
+        try {
+          await OfflineAiService.syncDownloadedCodes();
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
-        _settings = reset;
+        _settings = SettingsStore.notifier.value;
       });
       _showSnack(
         _tr(
@@ -1984,10 +2296,6 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
     }
   }
 
-  // ==========================================
-  // WIDGET: HEADER
-  // ==========================================
-
   Future<void> _clearQuizHistory() async {
     if (_busy || _sheetOpen) return;
     final confirmed = await _confirmAction(
@@ -2015,6 +2323,10 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  // ==========================================
+  // WIDGET: HEADER
+  // ==========================================
 
   Widget _buildHeader() {
     return Column(
@@ -2262,7 +2574,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 8),
                     _heroStatPill(
-                      '${_settings.downloadedPackCount}',
+                      '${_settings.downloadedPackCount}/2',
                       _tr('Offline Pack', 'Offline Packs'),
                     ),
                   ],
@@ -2576,19 +2888,23 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               'Paket bahasa offline',
                               'Offline language packs',
                             ),
-                            subtitle: _tr(
-                              'Model bahasa belum tersedia',
-                              'Language models not available yet',
-                            ),
+                            subtitle: _offlinePackSubtitle,
                             trailingBadge: _tr(
-                              '${_settings.downloadedPackCount} bahasa',
-                              '${_settings.downloadedPackCount} packs',
+                              '${_settings.downloadedPackCount}/2 bahasa',
+                              '${_settings.downloadedPackCount}/2 packs',
                             ),
-                            trailingBadgeColor: green,
-                            trailingBadgeBg: _badgeBg(
-                              AppColors.lightSuccessBackground,
-                              AppColors.darkSuccessBackground,
-                            ),
+                            trailingBadgeColor: _isOfflinePackComplete
+                                ? green
+                                : orange,
+                            trailingBadgeBg: _isOfflinePackComplete
+                                ? _badgeBg(
+                                    AppColors.lightSuccessBackground,
+                                    AppColors.darkSuccessBackground,
+                                  )
+                                : _badgeBg(
+                                    AppColors.lightWarningBackground,
+                                    AppColors.darkWarningBackground,
+                                  ),
                             onTap: _openOfflinePacksSheet,
                           ),
                           _navigationTile(
@@ -2610,10 +2926,7 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                             iconColor: primary,
                             iconBg: _pillBg,
                             title: _tr('Mode terjemahan', 'Translation mode'),
-                            subtitle: _tr(
-                              'Preferensi • Integrasi belum aktif',
-                              'Preference • Integration pending',
-                            ),
+                            subtitle: _modeSubtitle(_settings.translationMode),
                             trailingBadge: _modeLabel(
                               _settings.translationMode,
                             ),
@@ -2631,8 +2944,8 @@ class _S14SettingsState extends State<S14Settings> with WidgetsBindingObserver {
                               'Save scan history',
                             ),
                             subtitle: _tr(
-                              'Preferensi tersimpan • Integrasi riwayat belum aktif',
-                              'Preference saved • History integration pending',
+                              'Simpan hasil terjemahan ke riwayat lokal perangkat',
+                              'Save translation results to local device history',
                             ),
                             value: _settings.autoSaveScanHistory,
                             onChanged: (val) => _updateSetting(
